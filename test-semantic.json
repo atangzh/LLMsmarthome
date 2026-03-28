@@ -1,0 +1,11 @@
+{
+  "category": "device_control",
+  "keyword": "打开",
+  "query": "打开",
+  "response": "已为您打开设备",
+  "context": "用户想要打开某个设备",
+  "deviceType": "ceiling_light",
+  "actionType": "turn_on",
+  "intent": "control_device",
+  "confidenceScore": 0.95
+}
