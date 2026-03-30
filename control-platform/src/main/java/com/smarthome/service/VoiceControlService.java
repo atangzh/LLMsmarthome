@@ -63,6 +63,14 @@ public class VoiceControlService {
             JsonArray history = conversationService.getConversationHistory(sessionId);
             log.info("当前对话历史（最近{}轮）: {}", history.size() / 2, history);
 
+            // 先尝试本地解析简单指令
+            JsonObject localResponse = parseLocalCommand(text);
+            if (localResponse != null) {
+                log.info("使用本地解析: {}", localResponse);
+                conversationService.addMessage(sessionId, "assistant", localResponse.toString());
+                return processAIResponse(localResponse, sessionId, history);
+            }
+
             JsonObject aiResponse = deepSeekService.generateResponse(text, history);
 
             if (aiResponse == null) {
@@ -70,6 +78,16 @@ public class VoiceControlService {
                 errorResponse.setSuccess(false);
                 errorResponse.setMessage("AI服务暂时不可用");
                 return errorResponse;
+            }
+
+            // 检查是否是错误响应
+            if (aiResponse.has("intent") && "error".equals(aiResponse.get("intent").getAsString())) {
+                log.warn("AI服务返回错误，尝试本地解析: {}", aiResponse.get("message").getAsString());
+                JsonObject fallbackResponse = parseLocalCommand(text);
+                if (fallbackResponse != null) {
+                    conversationService.addMessage(sessionId, "assistant", fallbackResponse.toString());
+                    return processAIResponse(fallbackResponse, sessionId, history);
+                }
             }
 
             conversationService.addMessage(sessionId, "assistant", aiResponse.toString());
@@ -83,6 +101,130 @@ public class VoiceControlService {
             response.setMessage("处理失败: " + e.getMessage());
             return response;
         }
+    }
+
+    /**
+     * 本地简单指令解析
+     * 支持基本的设备控制指令，不依赖AI服务
+     */
+    private JsonObject parseLocalCommand(String text) {
+        String lowerText = text.toLowerCase().trim();
+        
+        if (log.isDebugEnabled()) {
+            log.debug("本地解析 - 输入文本: '{}'", text);
+            log.debug("本地解析 - 处理后文本: '{}'", lowerText);
+            log.debug("本地解析 - 包含'灯': {}", lowerText.contains("灯"));
+            log.debug("本地解析 - 包含'打开': {}", lowerText.contains("打开"));
+        }
+        
+        JsonObject result = new JsonObject();
+        result.addProperty("confidence", 0.9);
+        
+        // 设备类型映射
+        String deviceType = null;
+        String deviceName = null;
+        String action = null;
+        JsonObject parameters = new JsonObject();
+        
+        // 解析设备类型
+        if (lowerText.contains("空调") || lowerText.contains("冷气")) {
+            log.info("本地解析 - 匹配到空调");
+            deviceType = "air_conditioner";
+            deviceName = "空调";
+        } else if (lowerText.contains("灯") || lowerText.contains("顶灯")) {
+            log.info("本地解析 - 匹配到灯/顶灯");
+            deviceType = "ceiling_light";
+            deviceName = "顶灯";
+        } else if (lowerText.contains("电视") || lowerText.contains("tv")) {
+            deviceType = "smart_tv";
+            deviceName = "电视";
+        } else if (lowerText.contains("窗帘")) {
+            deviceType = "curtain";
+            deviceName = "窗帘";
+        } else if (lowerText.contains("音箱") || lowerText.contains("音响")) {
+            deviceType = "smart_speaker";
+            deviceName = "音箱";
+        } else if (lowerText.contains("净化器") || lowerText.contains("空气净化")) {
+            deviceType = "air_purifier";
+            deviceName = "空气净化器";
+        } else if (lowerText.contains("加湿器")) {
+            deviceType = "humidifier";
+            deviceName = "加湿器";
+        } else if (lowerText.contains("洗衣机")) {
+            deviceType = "washing_machine";
+            deviceName = "洗衣机";
+        } else if (lowerText.contains("冰箱")) {
+            deviceType = "refrigerator";
+            deviceName = "冰箱";
+        } else if (lowerText.contains("门锁") || lowerText.contains("智能锁")) {
+            deviceType = "smart_lock";
+            deviceName = "智能门锁";
+        } else if (lowerText.contains("摄像头") || lowerText.contains("监控")) {
+            deviceType = "camera";
+            deviceName = "摄像头";
+        } else if (lowerText.contains("热水器")) {
+            deviceType = "water_heater";
+            deviceName = "热水器";
+        } else if (lowerText.contains("咖啡机")) {
+            deviceType = "coffee_maker";
+            deviceName = "咖啡机";
+        } else if (lowerText.contains("烤箱")) {
+            deviceType = "smart_oven";
+            deviceName = "烤箱";
+        }
+        
+        if (deviceType == null) {
+            System.out.println("[DEBUG] 本地解析 - 未匹配到设备类型，返回null");
+            return null; // 无法本地解析
+        }
+        
+        log.info("本地解析 - 设备类型: {}, 设备名称: {}", deviceType, deviceName);
+        
+        // 解析操作类型
+        if (lowerText.contains("打开") || lowerText.contains("开") || lowerText.contains("启动")) {
+            log.info("本地解析 - 匹配到打开操作");
+            action = "turnOn";
+        } else if (lowerText.contains("关闭") || lowerText.contains("关") || lowerText.contains("停止")) {
+            action = "turnOff";
+        } else if (lowerText.contains("切换")) {
+            action = "toggle";
+        } else {
+            action = "turnOn"; // 默认操作
+        }
+        
+        // 解析温度参数
+        if (lowerText.contains("度") || lowerText.contains("°")) {
+            java.util.regex.Pattern pattern = java.util.regex.Pattern.compile("(\\d+)");
+            java.util.regex.Matcher matcher = pattern.matcher(text);
+            if (matcher.find()) {
+                int temp = Integer.parseInt(matcher.group(1));
+                if (temp >= 16 && temp <= 32) {
+                    parameters.addProperty("temp", temp);
+                }
+            }
+        }
+        
+        // 解析亮度参数
+        if (lowerText.contains("亮度")) {
+            java.util.regex.Pattern pattern = java.util.regex.Pattern.compile("(\\d+)");
+            java.util.regex.Matcher matcher = pattern.matcher(text);
+            if (matcher.find()) {
+                int brightness = Integer.parseInt(matcher.group(1));
+                if (brightness >= 0 && brightness <= 100) {
+                    parameters.addProperty("brightness", brightness);
+                }
+            }
+        }
+        
+        result.addProperty("intent", "device_control");
+        result.addProperty("deviceType", deviceType);
+        result.addProperty("action", action);
+        result.add("parameters", parameters);
+        result.addProperty("message", "正在" + (action.equals("turnOn") ? "打开" : action.equals("turnOff") ? "关闭" : "控制") + deviceName);
+        
+        System.out.println("[DEBUG] 本地解析 - 成功解析: intent=device_control, deviceType=" + deviceType + ", action=" + action);
+        
+        return result;
     }
 
     private TextResponse processAIResponse(JsonObject aiResponse, String sessionId, JsonArray history) {
@@ -163,6 +305,9 @@ public class VoiceControlService {
                     parameters = new JsonObject();
                 }
             }
+            
+            // 标记是否是新创建的设备
+            boolean isNewDevice = false;
 
             Map<String, JsonObject> allDevices = mqttMessageHandler.getAllDeviceStatuses();
             log.info("MQTT缓存中的设备数量: {}", allDevices.size());
@@ -216,8 +361,19 @@ public class VoiceControlService {
                             
                             log.info("✅ 自动创建设备成功 - ID: {}, 名称: {}, 类型: {}", targetDeviceId, deviceName, mappedDeviceType);
                             
+                            // 标记为新创建的设备
+                            isNewDevice = true;
+                            
                             boolean shouldAutoStart = "turnOn".equals(action);
                             mqttService.publishDeviceCreate(newDeviceId, mappedDeviceType, defaultDeviceName, shouldAutoStart);
+                            
+                            // 等待设备在家电平台创建完成
+                            log.info("⏳ 等待设备在家电平台创建完成...");
+                            try {
+                                Thread.sleep(800); // 等待800ms，给家电平台足够时间创建设备
+                            } catch (InterruptedException e) {
+                                Thread.currentThread().interrupt();
+                            }
                             
                         } catch (Exception e) {
                             log.error("❌ 自动创建设备失败: {}", e.getMessage(), e);
@@ -246,6 +402,38 @@ public class VoiceControlService {
                     response.setSuccess(false);
                     response.setMessage("家长控制阻止了此操作");
                     log.warn("家长控制阻止了设备控制 - 设备ID: {}", targetDeviceId);
+                    return;
+                }
+
+                // 发送设备创建消息到家电平台，确保设备存在
+                if (!isNewDevice) {
+                    log.info("🔄 发送设备创建消息到家电平台，确保设备同步: {}", targetDeviceId);
+                    mqttService.publishDeviceCreate(targetDeviceId, finalDeviceType, finalDeviceName, false);
+                    try {
+                        Thread.sleep(300); // 等待300ms，给家电平台时间创建设备
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+
+                // 如果是新创建的设备且操作是打开，家电平台会自动启动，不需要再发送控制命令
+                if (isNewDevice && "turnOn".equals(action)) {
+                    log.info("✅ 新设备已设置自动启动，跳过发送控制命令");
+                    response.setSuccess(true);
+                    response.setMessage(aiResponse.get("message").getAsString());
+                    
+                    Type mapType = new TypeToken<Map<String, Object>>() {}.getType();
+                    Map<String, Object> paramsMap = gson.fromJson(parameters, mapType);
+                    
+                    deviceLogService.logDeviceOperation(
+                            targetDeviceId, 
+                            finalDeviceName, 
+                            action, 
+                            paramsMap, 
+                            "success", 
+                            null, 
+                            "system"
+                    );
                     return;
                 }
 

@@ -61,6 +61,7 @@ G:\SimHomeLLM\Smart-home-appliance-simulation-platform\Smart-home-appliance-simu
 G:\SimHomeLLM\Smart-home-appliance-simulation-platform\Smart-home-appliance-simulation-platform\simulator\src\main\java\com\smarthome\service\DeviceService.java
 G:\SimHomeLLM\Smart-home-appliance-simulation-platform\Smart-home-appliance-simulation-platform\simulator\src\main\java\com\smarthome\simulator\devices\AirConditionerSimulator.java
 G:\SimHomeLLM\Smart-home-appliance-simulation-platform\Smart-home-appliance-simulation-platform\simulator\src\main\java\com\smarthome\repository\DeviceLogRepository.java
+G:\SimHomeLLM\Smart-home-appliance-simulation-platform\Smart-home-appliance-simulation-platform\simulator\src\main\java\com\smarthome\config\UserInitializer.java
 G:\SimHomeLLM\Smart-home-appliance-simulation-platform\Smart-home-appliance-simulation-platform\simulator\src\main\java\com\smarthome\model\entity\DeviceLog.java
 G:\SimHomeLLM\Smart-home-appliance-simulation-platform\Smart-home-appliance-simulation-platform\simulator\src\main\java\com\smarthome\simulator\core\DeviceSimulator.java
 G:\SimHomeLLM\Smart-home-appliance-simulation-platform\Smart-home-appliance-simulation-platform\simulator\src\main\java\com\smarthome\simulator\devices\SleepAidLampSimulator.java

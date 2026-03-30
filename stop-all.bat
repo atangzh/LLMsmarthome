@@ -1,64 +1,91 @@
 @echo off
 chcp 65001 >nul
-title 智能家居系统停止脚本
+title Smart Home System - Stop All Services
+
+echo.
+echo ========================================
+echo  Smart Home System - Stop All Services
+echo ========================================
+echo.
+
+echo Stopping all services...
+echo.
+
+REM ========================================
+REM Stop Frontend Services
+REM ========================================
+echo [1/7] Stopping Portal Frontend (port 3000)...
+for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":3000" ^| findstr "LISTENING"') do (
+    taskkill /F /PID %%a 2>nul >nul
+)
+echo   Done
+echo.
+
+echo [2/7] Stopping Control Frontend (port 3002)...
+for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":3002" ^| findstr "LISTENING"') do (
+    taskkill /F /PID %%a 2>nul >nul
+)
+echo   Done
+echo.
+
+REM ========================================
+REM Stop Backend Services
+REM ========================================
+echo [3/7] Stopping Simulator Backend (port 8082)...
+for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":8082" ^| findstr "LISTENING"') do (
+    taskkill /F /PID %%a 2>nul >nul
+)
+echo   Done
+echo.
+
+echo [4/7] Stopping Control Platform Backend (port 8085)...
+for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":8085" ^| findstr "LISTENING"') do (
+    taskkill /F /PID %%a 2>nul >nul
+)
+echo   Done
+echo.
+
+REM ========================================
+REM Stop AI and Data Services
+REM ========================================
+echo [5/7] Stopping Ollama AI Service (port 11434)...
+for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":11434" ^| findstr "LISTENING"') do (
+    taskkill /F /PID %%a 2>nul >nul
+)
+echo   Done
+echo.
+
+echo [6/7] Stopping Redis (port 6379)...
+for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":6379" ^| findstr "LISTENING"') do (
+    taskkill /F /PID %%a 2>nul >nul
+)
+taskkill /F /IM redis-server.exe 2>nul >nul
+echo   Done
+echo.
+
+REM ========================================
+REM Stop EMQX
+REM ========================================
+echo [7/7] Stopping EMQX...
+if exist "F:\emqx5.3.2\bin\emqx.cmd" (
+    cd /d F:\emqx5.3.2\bin
+    emqx.cmd stop 2>nul >nul
+)
+echo   Done
+echo.
+
+REM ========================================
+REM Cleanup remaining processes
+REM ========================================
+echo Cleaning up remaining processes...
+taskkill /F /IM java.exe 2>nul >nul
+taskkill /F /IM javaw.exe 2>nul >nul
+taskkill /F /IM node.exe 2>nul >nul
+echo   Done
+echo.
 
 echo ========================================
-echo 智能家居系统停止脚本
-echo ========================================
-echo.
-
-echo 正在停止所有服务...
-echo.
-
-echo [1/7] 停止家电平台前端（Portal）...
-for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":3001" ^| findstr "LISTENING"') do taskkill /F /PID %%a 2>nul
-taskkill /F /IM node.exe 2>nul
-echo 家电平台前端（Portal）已停止
-echo.
-
-echo [2/7] 停止控制平台前端...
-for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":3002" ^| findstr "LISTENING"') do taskkill /F /PID %%a 2>nul
-taskkill /F /IM node.exe 2>nul
-echo 控制平台前端已停止
-echo.
-
-timeout /t 2 /nobreak >nul
-
-echo [3/7] 停止家电平台后端（Java）...
-for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":8082" ^| findstr "LISTENING"') do taskkill /F /PID %%a 2>nul
-echo 家电平台后端（Java）已停止
-echo.
-
-echo [4/7] 停止控制平台后端...
-for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":8085" ^| findstr "LISTENING"') do taskkill /F /PID %%a 2>nul
-echo 控制平台后端已停止
-echo.
-
-timeout /t 2 /nobreak >nul
-
-echo [5/7] 停止 Ollama AI 服务...
-for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":11434" ^| findstr "LISTENING"') do taskkill /F /PID %%a 2>nul
-echo Ollama AI 服务已停止
-echo.
-
-timeout /t 2 /nobreak >nul
-
-echo [6/7] 停止 Redis 服务...
-for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":6379" ^| findstr "LISTENING"') do taskkill /F /PID %%a 2>nul
-taskkill /F /IM redis-server.exe 2>nul
-echo Redis 服务已停止
-echo.
-
-timeout /t 2 /nobreak >nul
-
-echo [7/7] 停止 EMQX...
-cd /d F:\emqx5.3.2\bin
-emqx stop
-echo EMQX 已停止
-echo.
-
-echo ========================================
-echo 所有服务已停止！
+echo  All Services Stopped!
 echo ========================================
 echo.
 pause

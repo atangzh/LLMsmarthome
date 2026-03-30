@@ -3590,10 +3590,12 @@ const loadDevicesFromBackend = async () => {
     }
     
     const response = await deviceApi.getDevicesByUserId(authStore.userId)
-    console.log('📥 后端返回的设备列表:', response.data)
+    if (import.meta.env.DEV) {
+      console.log('📥 后端返回的设备列表:', response.data)
+    }
     
-    // 从响应中提取设备数据
-    const devices = response.data || []
+    // 从响应中提取设备数据（Result格式）
+    const devices = response.data?.data || []
     
     // 为没有位置的设备设置默认位置
     const devicesWithPosition = devices.map((device: Device) => {

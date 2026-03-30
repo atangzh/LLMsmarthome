@@ -91,7 +91,7 @@ public class MqttService {
 
     public void publishDeviceCreate(String deviceId, String deviceType, String deviceName, boolean autoStart) {
         JsonObject payload = new JsonObject();
-        payload.addProperty("cmd", "create");
+        // 注意：家电平台期望的格式不包含cmd字段
         payload.addProperty("deviceId", deviceId);
         payload.addProperty("deviceType", deviceType);
         payload.addProperty("deviceName", deviceName);

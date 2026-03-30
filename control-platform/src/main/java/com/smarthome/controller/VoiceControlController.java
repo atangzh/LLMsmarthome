@@ -59,7 +59,7 @@ public class VoiceControlController {
         return ResponseEntity.ok(response);
     }
 
-    @PostMapping("/text")
+    @PostMapping(value = "/text", consumes = "application/json;charset=UTF-8")
     public ResponseEntity<TextResponse> processText(@RequestBody TextRequest request) {
         log.info("收到文本请求: Text={}, SessionId={}", request.getText(), request.getSessionId());
 
