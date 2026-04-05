@@ -1,0 +1,35 @@
+spring:
+  application:
+    name: control-platform
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 10MB
+
+server:
+  port: 8085
+
+mqtt:
+  broker:
+    url: tcp://auto:1883
+    client-id: control-platform
+    username: atang
+    password: 123456
+
+deepseek:
+  api:
+    url: http://localhost:11434/api/generate
+    model: deepseek-r1:1.5b
+    max-tokens: 512
+    temperature: 0.7
+
+conversation:
+  max-history: 5
+  context-ttl: 3600
+
+logging:
+  level:
+    com.smarthome: DEBUG
+    org.springframework.integration.mqtt: DEBUG
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n"

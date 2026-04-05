@@ -1,0 +1,727 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>智能家居语音控制系统</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+        }
+
+        .container {
+            background: white;
+            border-radius: 20px;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+            width: 100%;
+            max-width: 800px;
+            padding: 40px;
+        }
+
+        h1 {
+            text-align: center;
+            color: #333;
+            margin-bottom: 30px;
+            font-size: 28px;
+        }
+
+        .chat-container {
+            background: #f5f5f5;
+            border-radius: 15px;
+            padding: 20px;
+            margin-bottom: 20px;
+            max-height: 400px;
+            overflow-y: auto;
+            min-height: 300px;
+        }
+
+        .message {
+            margin-bottom: 15px;
+            padding: 12px 18px;
+            border-radius: 18px;
+            max-width: 80%;
+            word-wrap: break-word;
+        }
+
+        .user-message {
+            background: #667eea;
+            color: white;
+            margin-left: auto;
+            text-align: right;
+        }
+
+        .assistant-message {
+            background: #e0e0e0;
+            color: #333;
+            margin-right: auto;
+        }
+
+        .input-container {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+
+        .input-container input {
+            flex: 1;
+            padding: 15px 20px;
+            border: 2px solid #ddd;
+            border-radius: 25px;
+            font-size: 16px;
+            outline: none;
+            transition: border-color 0.3s;
+        }
+
+        .input-container input:focus {
+            border-color: #667eea;
+        }
+
+        .btn {
+            padding: 15px 30px;
+            border: none;
+            border-radius: 25px;
+            font-size: 16px;
+            cursor: pointer;
+            transition: all 0.3s;
+            font-weight: bold;
+        }
+
+        .btn-primary {
+            background: #667eea;
+            color: white;
+        }
+
+        .btn-primary:hover {
+            background: #5568d3;
+            transform: translateY(-2px);
+        }
+
+        .btn-voice {
+            background: #764ba2;
+            color: white;
+            min-width: 120px;
+        }
+
+        .btn-voice:hover {
+            background: #653a91;
+            transform: translateY(-2px);
+        }
+
+        .btn-voice.recording {
+            background: #e74c3c;
+            animation: pulse 1s infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { transform: scale(1); }
+            50% { transform: scale(1.05); }
+        }
+
+        .device-status {
+            margin-top: 20px;
+            padding: 20px;
+            background: #f9f9f9;
+            border-radius: 15px;
+        }
+
+        .device-status h3 {
+            color: #333;
+            margin-bottom: 15px;
+        }
+
+        .device-list {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+            gap: 15px;
+        }
+
+        .device-item {
+            background: white;
+            padding: 20px;
+            border-radius: 12px;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+            transition: all 0.3s;
+            border-left: 4px solid #ddd;
+        }
+
+        .device-item:hover {
+            transform: translateY(-3px);
+            box-shadow: 0 6px 12px rgba(0, 0, 0, 0.15);
+        }
+
+        .device-item.online {
+            border-left-color: #27ae60;
+        }
+
+        .device-item.offline {
+            border-left-color: #e74c3c;
+        }
+
+        .device-header {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 12px;
+        }
+
+        .device-icon {
+            font-size: 32px;
+            width: 48px;
+            height: 48px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: #f5f5f5;
+            border-radius: 8px;
+        }
+
+        .device-info {
+            flex: 1;
+        }
+
+        .device-name {
+            font-weight: bold;
+            color: #333;
+            font-size: 16px;
+            margin-bottom: 4px;
+        }
+
+        .device-type {
+            color: #999;
+            font-size: 12px;
+        }
+
+        .device-status {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            margin-bottom: 12px;
+        }
+
+        .status-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background: #ccc;
+        }
+
+        .status-dot.online {
+            background: #27ae60;
+            box-shadow: 0 0 6px rgba(39, 174, 96, 0.4);
+        }
+
+        .status-dot.offline {
+            background: #e74c3c;
+        }
+
+        .device-status-text {
+            color: #666;
+            font-size: 14px;
+        }
+
+        .device-props {
+            margin-top: 12px;
+            padding-top: 12px;
+            border-top: 1px solid #eee;
+            font-size: 12px;
+            color: #666;
+        }
+
+        .prop-item {
+            display: flex;
+            justify-content: space-between;
+            padding: 4px 0;
+            border-bottom: 1px dashed #f0f0f0;
+        }
+
+        .prop-item:last-child {
+            border-bottom: none;
+        }
+
+        .prop-label {
+            color: #999;
+        }
+
+        .prop-value {
+            color: #333;
+            font-weight: 500;
+        }
+
+        .device-actions {
+            margin-top: 12px;
+            display: flex;
+            gap: 8px;
+        }
+
+        .btn {
+            flex: 1;
+            padding: 8px 16px;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 13px;
+            font-weight: 500;
+            transition: all 0.2s;
+        }
+
+        .btn-turn-on {
+            background: #27ae60;
+            color: white;
+        }
+
+        .btn-turn-on:hover {
+            background: #219150;
+        }
+
+        .btn-turn-off {
+            background: #e74c3c;
+            color: white;
+        }
+
+        .btn-turn-off:hover {
+            background: #c0392b;
+        }
+
+        .btn-delete {
+            background: #95a5a6;
+            color: white;
+        }
+
+        .btn-delete:hover {
+            background: #7f8c8d;
+        }
+
+        .status-online {
+            color: #27ae60;
+        }
+
+        .status-offline {
+            color: #e74c3c;
+        }
+
+        .loading {
+            text-align: center;
+            color: #999;
+            padding: 20px;
+        }
+
+        .typing-indicator {
+            display: none;
+            color: #999;
+            font-style: italic;
+            margin-bottom: 10px;
+        }
+
+        .typing-indicator.active {
+            display: block;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🏠 智能家居语音控制系统</h1>
+        
+        <div class="chat-container" id="chatContainer">
+            <div class="message assistant-message">
+                你好！我是你的智能家居助手。你可以通过语音或文字来控制家里的设备。
+                <br><br>
+                例如：
+                <br>• "打开客厅的灯"
+                <br>• "把空调温度调到26度"
+                <br>• "关闭所有设备"
+                <br>• "查看设备状态"
+            </div>
+        </div>
+
+        <div class="typing-indicator" id="typingIndicator">助手正在思考...</div>
+
+        <div class="input-container">
+            <input type="text" id="textInput" placeholder="输入指令..." onkeypress="handleKeyPress(event)">
+            <button class="btn btn-primary" onclick="sendText()">发送</button>
+            <button class="btn btn-voice" id="voiceBtn" onclick="toggleVoiceRecording()">
+                🎤 语音输入
+            </button>
+        </div>
+
+        <div class="device-status">
+            <h3>📱 设备状态</h3>
+            <div class="device-list" id="deviceList">
+                <div class="loading">加载中...</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let sessionId = null;
+        let isRecording = false;
+        let recognition = null;
+        let deviceUpdateInterval = null;
+
+        function initSession() {
+            fetch('/api/session/new', {
+                method: 'POST'
+            })
+            .then(response => response.text())
+            .then(data => {
+                sessionId = data;
+                loadDeviceStatus();
+                startDeviceStatusPolling();
+            })
+            .catch(error => {
+                console.error('创建会话失败:', error);
+            });
+        }
+
+        function startDeviceStatusPolling() {
+            loadDeviceStatus();
+            deviceUpdateInterval = setInterval(() => {
+                loadDeviceStatus();
+            }, 3000);
+        }
+
+        function stopDeviceStatusPolling() {
+            if (deviceUpdateInterval) {
+                clearInterval(deviceUpdateInterval);
+                deviceUpdateInterval = null;
+            }
+        }
+
+        function sendText() {
+            const input = document.getElementById('textInput');
+            const text = input.value.trim();
+            
+            if (!text) return;
+
+            addMessage(text, 'user');
+            input.value = '';
+
+            showTypingIndicator();
+
+            fetch('/api/text', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                    text: text,
+                    sessionId: sessionId
+                })
+            })
+            .then(response => response.json())
+            .then(data => {
+                hideTypingIndicator();
+                addMessage(data.response, 'assistant');
+                
+                if (data.deviceStatuses && data.deviceStatuses.length > 0) {
+                    updateDeviceStatus(data.deviceStatuses);
+                }
+            })
+            .catch(error => {
+                hideTypingIndicator();
+                console.error('发送失败:', error);
+                addMessage('抱歉，处理您的请求时出错了。', 'assistant');
+            });
+        }
+
+        function addMessage(text, type) {
+            const container = document.getElementById('chatContainer');
+            const messageDiv = document.createElement('div');
+            messageDiv.className = `message ${type}-message`;
+            messageDiv.innerHTML = text;
+            container.appendChild(messageDiv);
+            container.scrollTop = container.scrollHeight;
+        }
+
+        function showTypingIndicator() {
+            document.getElementById('typingIndicator').classList.add('active');
+        }
+
+        function hideTypingIndicator() {
+            document.getElementById('typingIndicator').classList.remove('active');
+        }
+
+        function handleKeyPress(event) {
+            if (event.key === 'Enter') {
+                sendText();
+            }
+        }
+
+        function toggleVoiceRecording() {
+            if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
+                alert('您的浏览器不支持语音识别功能');
+                return;
+            }
+
+            const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+            
+            if (!recognition) {
+                recognition = new SpeechRecognition();
+                recognition.lang = 'zh-CN';
+                recognition.continuous = false;
+                recognition.interimResults = false;
+
+                recognition.onresult = function(event) {
+                    const transcript = event.results[0][0].transcript;
+                    document.getElementById('textInput').value = transcript;
+                    sendText();
+                };
+
+                recognition.onerror = function(event) {
+                    console.error('语音识别错误:', event.error);
+                    stopRecording();
+                };
+
+                recognition.onend = function() {
+                    stopRecording();
+                };
+            }
+
+            if (isRecording) {
+                stopRecording();
+            } else {
+                startRecording();
+            }
+        }
+
+        function startRecording() {
+            isRecording = true;
+            const btn = document.getElementById('voiceBtn');
+            btn.classList.add('recording');
+            btn.textContent = '⏹️ 停止录音';
+            recognition.start();
+        }
+
+        function stopRecording() {
+            isRecording = false;
+            const btn = document.getElementById('voiceBtn');
+            btn.classList.remove('recording');
+            btn.textContent = '🎤 语音输入';
+            if (recognition) {
+                recognition.stop();
+            }
+        }
+
+        function loadDeviceStatus() {
+            fetch('/api/mqtt/devices', {
+                method: 'GET',
+                headers: {
+                    'Content-Type': 'application/json'
+                }
+            })
+            .then(response => response.json())
+            .then(result => {
+                const devices = result.data || [];
+                updateDeviceStatus(devices);
+            })
+            .catch(error => {
+                console.error('加载设备状态失败:', error);
+            });
+        }
+
+        function updateDeviceStatus(devices) {
+            const deviceList = document.getElementById('deviceList');
+            deviceList.innerHTML = '';
+
+            if (devices.length === 0) {
+                deviceList.innerHTML = '<div class="loading">暂无设备</div>';
+                return;
+            }
+
+            console.log('收到设备列表:', devices);
+
+            devices.forEach(device => {
+                console.log('处理设备:', device);
+                
+                const deviceItem = document.createElement('div');
+                const statusClass = device.status === 'on' ? 'online' : 'offline';
+                const statusText = device.status === 'on' ? '在线' : '离线';
+                const displayName = device.deviceName || '未知设备';
+                const deviceId = device.deviceId || '';
+                const deviceType = device.properties?.type || 'unknown';
+                
+                console.log('设备显示名称:', displayName);
+                console.log('设备状态:', statusText);
+                console.log('设备类型:', deviceType);
+                console.log('设备属性:', device.properties);
+
+                const deviceIcon = getDeviceIcon(deviceType);
+                
+                let propsHtml = '';
+                if (device.properties && Object.keys(device.properties).length > 0) {
+                    const propKeys = Object.keys(device.properties).slice(0, 5);
+                    propsHtml = '<div class="device-props">';
+                    propKeys.forEach(key => {
+                        const value = device.properties[key];
+                        const propLabel = getPropLabel(key);
+                        propsHtml += `<div class="prop-item"><span class="prop-label">${propLabel}</span><span class="prop-value">${value}</span></div>`;
+                    });
+                    propsHtml += '</div>';
+                }
+
+                deviceItem.className = `device-item ${statusClass}`;
+                deviceItem.innerHTML = `
+                    <div class="device-header">
+                        <div class="device-icon">${deviceIcon}</div>
+                        <div class="device-info">
+                            <div class="device-name">${displayName}</div>
+                            <div class="device-type">${deviceType}</div>
+                        </div>
+                    </div>
+                    <div class="device-status">
+                        <div class="status-dot ${statusClass}"></div>
+                        <div class="device-status-text">${statusText}</div>
+                    </div>
+                    ${propsHtml}
+                    <div class="device-actions">
+                        <button class="btn btn-turn-on" onclick="turnOnDevice('${deviceId}')">开启</button>
+                        <button class="btn btn-turn-off" onclick="turnOffDevice('${deviceId}')">关闭</button>
+                        <button class="btn btn-delete" onclick="deleteDevice('${deviceId}')">删除</button>
+                    </div>
+                `;
+                deviceList.appendChild(deviceItem);
+            });
+        }
+
+        function getDeviceIcon(deviceType) {
+            const icons = {
+                'ceiling_light': '💡',
+                'light_strip': '💡',
+                'desk_lamp': '🔦',
+                'curtain': '🪟',
+                'window_tint': '🪟',
+                'sleep_aid_lamp': '🌙',
+                'floor_strip': '💡',
+                'air_conditioner': '❄️',
+                'air_purifier': '🌬',
+                'humidifier': '💧',
+                'heater': '🔥',
+                'window_actuator': '🪟',
+                'air_monitor': '📊',
+                'towel_heater': '🧣',
+                'smart_lock': '🔒',
+                'camera': '📹',
+                'smoke_detector': '🔥',
+                'motion_sensor': '👁',
+                'water_leak_sensor': '💦',
+                'door_sensor': '🚪',
+                'smart_doorbell': '🔔',
+                'smart_safe': '🔐',
+                'vibration_sensor': '📳',
+                'refrigerator': '🧊',
+                'water_heater': '🚿',
+                'washing_machine': '🧺',
+                'laundry_center': '🧺',
+                'smart_oven': '🍳',
+                'smart_bathtub': '🛁',
+                'tv': '📺',
+                'speaker': '🔊',
+                'smart_mirror': '🪞',
+                'projector_screen': '🎬',
+                'ambilight': '🌈',
+                'smart_bike': '🚴',
+                'coffee_maker': '☕',
+                'smart_toilet': '🚽'
+            };
+            return icons[deviceType] || '📱';
+        }
+
+        function getPropLabel(key) {
+            const labels = {
+                'brightness': '亮度',
+                'colorTemp': '色温',
+                'color': '颜色',
+                'power': '电源',
+                'scene': '场景',
+                'color_temperature': '色温',
+                'mode': '模式',
+                'position': '位置',
+                'temperature': '温度',
+                'fan_speed': '风速',
+                'fanSpeed': '风速',
+                'swing': '摆风',
+                'eco_mode': '节能模式',
+                'timer': '定时',
+                'volume': '音量',
+                'channel': '频道',
+                'picture_mode': '画面模式',
+                'source': '信号源',
+                'mute': '静音',
+                'temp': '温度'
+            };
+            return labels[key] || key;
+        }
+
+        function turnOnDevice(deviceId) {
+            console.log('开启设备:', deviceId);
+            sendControlCommand(deviceId, 'on');
+        }
+
+        function turnOffDevice(deviceId) {
+            console.log('关闭设备:', deviceId);
+            sendControlCommand(deviceId, 'off');
+        }
+
+        function deleteDevice(deviceId) {
+            if (confirm('确定要删除这个设备吗？')) {
+                console.log('删除设备:', deviceId);
+                
+                const topic = `smart/home/status/${deviceId}`;
+                const deletePayload = JSON.stringify({
+                    deviceId: deviceId,
+                    name: '已删除',
+                    type: 'deleted',
+                    status: 'deleted',
+                    isRunning: false,
+                    properties: {},
+                    deleted: true
+                });
+                
+                fetch(`/api/devices/${deviceId}/command`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ cmd: 'delete' })
+                }).then(() => {
+                    alert('设备已删除');
+                    loadDeviceStatus();
+                }).catch(error => {
+                    console.error('删除设备失败:', error);
+                    alert('删除设备失败');
+                });
+            }
+        }
+
+        function sendControlCommand(deviceId, cmd) {
+            const topic = `smart/home/control/${deviceId}`;
+            const message = JSON.stringify({ cmd, params: {} });
+            
+            fetch('/api/devices/' + deviceId + '/command', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: message
+            }).then(response => {
+                console.log('命令发送成功:', cmd);
+                loadDeviceStatus();
+            }).catch(error => {
+                console.error('命令发送失败:', error);
+                alert('命令发送失败');
+            });
+        }
+
+        window.onload = function() {
+            initSession();
+        };
+    </script>
+</body>
+</html>
