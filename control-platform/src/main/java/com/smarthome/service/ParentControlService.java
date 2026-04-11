@@ -1,7 +1,9 @@
 package com.smarthome.service;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.smarthome.model.entity.ParentControl;
 import com.smarthome.model.entity.User;
 import com.smarthome.repository.ParentControlRepository;
@@ -44,31 +46,41 @@ public class ParentControlService {
         
         for (ParentControl control : controls) {
             if (control.getControlType() == ParentControl.ControlType.DEVICE_LIMIT) {
-                JsonObject value = gson.fromJson(control.getControlValue(), JsonObject.class);
-                
-                if (value.has("blockedDevices")) {
-                    String[] blockedDevices = gson.fromJson(value.get("blockedDevices"), String[].class);
-                    for (String blocked : blockedDevices) {
-                        if (deviceId.equals(blocked) || deviceType.equals(blocked)) {
-                            log.warn("设备 {} 被家长控制阻止", deviceId);
+                try {
+                    JsonObject value = gson.fromJson(control.getControlValue(), JsonObject.class);
+                    
+                    if (value == null) {
+                        log.warn("家长控制值解析为空: {}", control.getControlValue());
+                        continue;
+                    }
+                    
+                    if (value.has("blockedDevices")) {
+                        String[] blockedDevices = gson.fromJson(value.get("blockedDevices"), String[].class);
+                        for (String blocked : blockedDevices) {
+                            if (deviceId.equals(blocked) || deviceType.equals(blocked)) {
+                                log.warn("设备 {} 被家长控制阻止", deviceId);
+                                return false;
+                            }
+                        }
+                    }
+                    
+                    if (value.has("allowedDevices")) {
+                        String[] allowedDevices = gson.fromJson(value.get("allowedDevices"), String[].class);
+                        boolean isAllowed = false;
+                        for (String allowed : allowedDevices) {
+                            if (deviceId.equals(allowed) || deviceType.equals(allowed)) {
+                                isAllowed = true;
+                                break;
+                            }
+                        }
+                        if (!isAllowed) {
+                            log.warn("设备 {} 不在允许列表中", deviceId);
                             return false;
                         }
                     }
-                }
-                
-                if (value.has("allowedDevices")) {
-                    String[] allowedDevices = gson.fromJson(value.get("allowedDevices"), String[].class);
-                    boolean isAllowed = false;
-                    for (String allowed : allowedDevices) {
-                        if (deviceId.equals(allowed) || deviceType.equals(allowed)) {
-                            isAllowed = true;
-                            break;
-                        }
-                    }
-                    if (!isAllowed) {
-                        log.warn("设备 {} 不在允许列表中", deviceId);
-                        return false;
-                    }
+                } catch (Exception e) {
+                    log.error("解析家长控制值失败: {}, 值: {}", e.getMessage(), control.getControlValue());
+                    // 继续处理下一个控制规则
                 }
             }
         }
@@ -95,17 +107,26 @@ public class ParentControlService {
         
         for (ParentControl control : controls) {
             if (control.getControlType() == ParentControl.ControlType.TIME_LIMIT) {
-                JsonObject value = gson.fromJson(control.getControlValue(), JsonObject.class);
-                
-                if (value.has("startTime") && value.has("endTime")) {
-                    LocalTime startTime = LocalTime.parse(value.get("startTime").getAsString());
-                    LocalTime endTime = LocalTime.parse(value.get("endTime").getAsString());
-                    LocalTime now = LocalTime.now();
-                    
-                    if (now.isBefore(startTime) || now.isAfter(endTime)) {
-                        log.warn("用户 {} 超出时间限制", userId);
-                        return false;
+                try {
+                    JsonElement element = JsonParser.parseString(control.getControlValue());
+                    if (!element.isJsonObject()) {
+                        log.warn("家长控制值不是 JSON 对象: {}", control.getControlValue());
+                        continue;
                     }
+                    JsonObject value = element.getAsJsonObject();
+
+                    if (value.has("startTime") && value.has("endTime")) {
+                        LocalTime startTime = LocalTime.parse(value.get("startTime").getAsString());
+                        LocalTime endTime = LocalTime.parse(value.get("endTime").getAsString());
+                        LocalTime now = LocalTime.now();
+
+                        if (now.isBefore(startTime) || now.isAfter(endTime)) {
+                            log.warn("用户 {} 超出时间限制", userId);
+                            return false;
+                        }
+                    }
+                } catch (Exception e) {
+                    log.error("解析家长控制时间限制失败: {}, 值: {}", e.getMessage(), control.getControlValue());
                 }
             }
         }

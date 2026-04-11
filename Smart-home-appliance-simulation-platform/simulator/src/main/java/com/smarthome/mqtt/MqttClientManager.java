@@ -1,6 +1,8 @@
 package com.smarthome.mqtt;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParser;
 import com.smarthome.service.DeviceService;
 import com.smarthome.simulator.core.DeviceSimulator;
 import com.smarthome.simulator.core.SimulatorManager;
@@ -196,21 +198,35 @@ public class MqttClientManager {
         try {
             String payload = new String(message.getPayload());
             log.info("📥 收到消息 [{}]: {}", topic, payload);
-            
+
             // 处理设备创建请求
             if (topic.equals("smart/home/device/create")) {
                 handleDeviceCreate(payload);
                 return;
             }
-            
+
             // 解析主题获取设备ID
             String deviceId = extractDeviceId(topic);
             if (deviceId == null) {
                 log.warn("无法从主题中提取设备ID: {}", topic);
                 return;
             }
-            
-            // 解析指令
+
+            // 解析指令 - 先检查是否为有效的 JSON 对象
+            JsonElement jsonElement;
+            try {
+                jsonElement = JsonParser.parseString(payload);
+            } catch (Exception e) {
+                log.error("❌ 无法解析消息内容为 JSON: {}", payload);
+                return;
+            }
+
+            if (!jsonElement.isJsonObject()) {
+                log.error("❌ 消息内容不是 JSON 对象，实际类型: {}，内容: {}",
+                    jsonElement.getClass().getSimpleName(), payload);
+                return;
+            }
+
             @SuppressWarnings("unchecked")
             Map<String, Object> command = gson.fromJson(payload, Map.class);
             
@@ -257,8 +273,20 @@ public class MqttClientManager {
                 }
             }
             
-            @SuppressWarnings("unchecked")
-            Map<String, Object> params = (Map<String, Object>) command.getOrDefault("params", Map.of());
+            // 安全地获取 params，确保它是 Map 类型
+            Map<String, Object> params = new HashMap<>();
+            Object paramsObj = command.get("params");
+            if (paramsObj instanceof Map) {
+                try {
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> tempParams = (Map<String, Object>) paramsObj;
+                    params = tempParams;
+                } catch (ClassCastException e) {
+                    log.warn("params 类型转换失败，使用空参数: {}", e.getMessage());
+                }
+            } else if (paramsObj != null) {
+                log.warn("params 不是 Map 类型，实际类型: {}，使用空参数", paramsObj.getClass().getName());
+            }
             
             // 执行指令（通过DeviceService以记录日志）
             Map<String, Object> result = deviceService.sendCommand(deviceId, cmd, params);
@@ -324,13 +352,53 @@ public class MqttClientManager {
      */
     private void handleDeviceCreate(String payload) {
         try {
+            // 先检查是否为有效的 JSON 对象
+            JsonElement jsonElement;
+            try {
+                jsonElement = JsonParser.parseString(payload);
+            } catch (Exception e) {
+                log.error("❌ 无法解析设备创建请求为 JSON: {}", payload);
+                return;
+            }
+
+            if (!jsonElement.isJsonObject()) {
+                log.error("❌ 设备创建请求不是 JSON 对象，实际类型: {}，内容: {}",
+                    jsonElement.getClass().getSimpleName(), payload);
+                return;
+            }
+
             @SuppressWarnings("unchecked")
             Map<String, Object> request = gson.fromJson(payload, Map.class);
-            
+
             String deviceId = (String) request.get("deviceId");
             String deviceType = (String) request.get("deviceType");
-            String deviceName = (String) request.get("deviceName");
-            Boolean autoStart = request.get("autoStart") != null ? 
+
+            // 处理 deviceName - 可能是字符串或对象 {"value":"名称","action":"confirm"}
+            String deviceName = null;
+            Object deviceNameObj = request.get("deviceName");
+            if (deviceNameObj instanceof String) {
+                deviceName = (String) deviceNameObj;
+            } else if (deviceNameObj instanceof Map) {
+                // 如果是对象，提取 value 字段
+                try {
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> nameMap = (Map<String, Object>) deviceNameObj;
+                    Object valueObj = nameMap.get("value");
+                    if (valueObj != null) {
+                        deviceName = valueObj.toString();
+                    }
+                } catch (Exception e) {
+                    log.warn("解析 deviceName 对象失败: {}", e.getMessage());
+                }
+            }
+
+            // 如果 deviceName 为空，使用默认值
+            if (deviceName == null || deviceName.isEmpty()) {
+                deviceName = deviceType + "_" + deviceId.substring(Math.max(0, deviceId.length() - 4));
+                log.warn("deviceName 为空，使用默认值: {}", deviceName);
+            }
+
+            Boolean autoStart = request.get("autoStart") != null ?
                 Boolean.valueOf(request.get("autoStart").toString()) : false;
             
             log.info("📦 收到设备创建请求: {} ({})", deviceId, deviceName);

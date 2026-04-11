@@ -45,14 +45,23 @@ public class SceneService {
         if (sceneJson == null || sceneJson.equals("null")) {
             return null;
         }
-        return gson.fromJson(sceneJson, Scene.class);
+        try {
+            return gson.fromJson(sceneJson, Scene.class);
+        } catch (Exception e) {
+            log.error("解析场景数据失败: {}, 数据: {}", e.getMessage(), sceneJson);
+            return null;
+        }
     }
 
     public List<Scene> getAllScenes() {
         Map<Object, Object> scenesMap = redisTemplate.opsForHash().entries("scenes");
         List<Scene> scenes = new ArrayList<>();
         for (Object value : scenesMap.values()) {
-            scenes.add(gson.fromJson(value.toString(), Scene.class));
+            try {
+                scenes.add(gson.fromJson(value.toString(), Scene.class));
+            } catch (Exception e) {
+                log.error("解析场景数据失败: {}, 数据: {}", e.getMessage(), value);
+            }
         }
         return scenes;
     }

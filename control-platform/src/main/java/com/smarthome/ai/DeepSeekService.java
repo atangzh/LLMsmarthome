@@ -2,7 +2,9 @@ package com.smarthome.ai;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.smarthome.model.entity.AiResponseCache;
 import com.smarthome.repository.AiResponseCacheRepository;
 import lombok.extern.slf4j.Slf4j;
@@ -561,15 +563,43 @@ public class DeepSeekService {
 
             String responseBody = response.body().string();
             log.info("Ollama API 原始响应: {}", responseBody);
-            
-            JsonObject responseJson = gson.fromJson(responseBody, JsonObject.class);
+
+            // 安全地解析 JSON 响应
+            JsonElement responseElement;
+            try {
+                responseElement = JsonParser.parseString(responseBody);
+            } catch (Exception e) {
+                log.error("❌ 无法解析 Ollama 响应为 JSON: {}", responseBody);
+                return createErrorResponse("AI响应格式错误");
+            }
+
+            if (!responseElement.isJsonObject()) {
+                log.error("❌ Ollama 响应不是 JSON 对象: {}", responseBody);
+                return createErrorResponse("AI响应格式错误");
+            }
+
+            JsonObject responseJson = responseElement.getAsJsonObject();
 
             String content = null;
             
             if (responseJson.has("response")) {
-                content = responseJson.get("response").getAsString();
-            } else if (responseJson.has("message") && responseJson.getAsJsonObject("message").has("content")) {
-                content = responseJson.getAsJsonObject("message").get("content").getAsString();
+                try {
+                    content = responseJson.get("response").getAsString();
+                } catch (Exception e) {
+                    log.warn("解析 response 字段失败: {}", e.getMessage());
+                }
+            } else if (responseJson.has("message")) {
+                try {
+                    JsonElement messageElement = responseJson.get("message");
+                    if (messageElement.isJsonObject()) {
+                        JsonObject messageObj = messageElement.getAsJsonObject();
+                        if (messageObj.has("content")) {
+                            content = messageObj.get("content").getAsString();
+                        }
+                    }
+                } catch (Exception e) {
+                    log.warn("解析 message 字段失败: {}", e.getMessage());
+                }
             }
 
             if (content != null) {
@@ -627,9 +657,18 @@ public class DeepSeekService {
             AiResponseCache cache = dbCache.get();
             if (cache.getExpiresAt() == null || cache.getExpiresAt().isAfter(LocalDateTime.now())) {
                 aiResponseCacheRepository.incrementHitCount(cacheKey);
-                JsonObject result = gson.fromJson(cache.getResponseContent(), JsonObject.class);
-                memoryCache.put(cacheKey, result);
-                return result;
+                try {
+                    JsonElement element = JsonParser.parseString(cache.getResponseContent());
+                    if (element.isJsonObject()) {
+                        JsonObject result = element.getAsJsonObject();
+                        memoryCache.put(cacheKey, result);
+                        return result;
+                    } else {
+                        log.warn("缓存内容不是 JSON 对象: {}", cache.getResponseContent());
+                    }
+                } catch (Exception e) {
+                    log.error("解析缓存内容失败: {}", e.getMessage());
+                }
             }
         }
 
@@ -638,9 +677,18 @@ public class DeepSeekService {
             AiResponseCache cache = hashCache.get();
             if (cache.getExpiresAt() == null || cache.getExpiresAt().isAfter(LocalDateTime.now())) {
                 aiResponseCacheRepository.incrementHitCount(cache.getCacheKey());
-                JsonObject result = gson.fromJson(cache.getResponseContent(), JsonObject.class);
-                memoryCache.put(cacheKey, result);
-                return result;
+                try {
+                    JsonElement element = JsonParser.parseString(cache.getResponseContent());
+                    if (element.isJsonObject()) {
+                        JsonObject result = element.getAsJsonObject();
+                        memoryCache.put(cacheKey, result);
+                        return result;
+                    } else {
+                        log.warn("缓存内容不是 JSON 对象: {}", cache.getResponseContent());
+                    }
+                } catch (Exception e) {
+                    log.error("解析缓存内容失败: {}", e.getMessage());
+                }
             }
         }
 

@@ -54,9 +54,16 @@ public class AirConditionerSimulator extends DeviceSimulator {
     }
     
     public Map<String, Object> setMode(String newMode) {
-        if ("cool".equals(newMode) || "heat".equals(newMode) || 
-            "fan".equals(newMode) || "dry".equals(newMode)) {
+        if ("cool".equals(newMode) || "heat".equals(newMode) ||
+            "fan".equals(newMode) || "dry".equals(newMode) || "sleep".equals(newMode)) {
             mode = newMode;
+            // 睡眠模式自动调整温度和风速
+            if ("sleep".equals(newMode)) {
+                fanSpeed = "low";
+                if (temp < 26) {
+                    temp = 26;
+                }
+            }
             return successResponse("模式已切换为" + newMode);
         }
         return errorResponse(400, "不支持的模式");

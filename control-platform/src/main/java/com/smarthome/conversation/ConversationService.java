@@ -42,15 +42,33 @@ public class ConversationService {
     public ConversationService() {
     }
 
+    private volatile Boolean redisAvailableCache = null;
+    private volatile long lastRedisCheckTime = 0;
+    private static final long REDIS_CHECK_INTERVAL = 30000; // 30秒检查一次
+
     private boolean isRedisAvailable() {
+        // 使用缓存结果，避免频繁检查
+        long now = System.currentTimeMillis();
+        if (redisAvailableCache != null && (now - lastRedisCheckTime) < REDIS_CHECK_INTERVAL) {
+            return redisAvailableCache;
+        }
+
         try {
             if (redisTemplate == null || redisTemplate.getConnectionFactory() == null) {
+                redisAvailableCache = false;
+                lastRedisCheckTime = now;
                 return false;
             }
+
+            // 使用超时机制检查 Redis
             redisTemplate.getConnectionFactory().getConnection().ping();
+            redisAvailableCache = true;
+            lastRedisCheckTime = now;
             return true;
         } catch (Exception e) {
-            log.debug("Redis不可用，使用数据库存储", e);
+            log.debug("Redis不可用，使用数据库存储: {}", e.getMessage());
+            redisAvailableCache = false;
+            lastRedisCheckTime = now;
             return false;
         }
     }

@@ -1,7 +1,8 @@
 package com.smarthome.mqtt;
 
-import com.google.gson.Gson;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.smarthome.model.entity.DeviceStatusCache;
 import com.smarthome.model.entity.MqttMessageLog;
 import com.smarthome.repository.DeviceStatusCacheRepository;
@@ -27,9 +28,6 @@ import java.util.concurrent.ConcurrentHashMap;
 @Slf4j
 @Service
 public class MqttMessageHandler implements MessageHandler {
-
-    @Autowired
-    private Gson gson;
 
     @Autowired
     @Lazy
@@ -59,7 +57,22 @@ public class MqttMessageHandler implements MessageHandler {
         saveMqttMessageLog(topic, payload, deviceId, messageType);
 
         try {
-            JsonObject jsonPayload = gson.fromJson(payload, JsonObject.class);
+            // 先检查是否为有效的 JSON 对象
+            JsonElement jsonElement;
+            try {
+                jsonElement = JsonParser.parseString(payload);
+            } catch (Exception e) {
+                log.error("❌ 无法解析 MQTT 消息为 JSON: {}", payload);
+                return;
+            }
+
+            if (!jsonElement.isJsonObject()) {
+                log.error("❌ MQTT 消息不是 JSON 对象，实际类型: {}，内容: {}",
+                    jsonElement.getClass().getSimpleName(), payload);
+                return;
+            }
+
+            JsonObject jsonPayload = jsonElement.getAsJsonObject();
 
             if (topic.startsWith("smart/home/status/")) {
                 handleDeviceStatus(topic, jsonPayload);
@@ -112,8 +125,14 @@ public class MqttMessageHandler implements MessageHandler {
         log.info("收到设备控制命令 - DeviceId: {}, Payload: {}", deviceId, payload);
 
         try {
-            if (payload.has("cmd")) {
-                String cmd = payload.get("cmd").getAsString();
+            if (payload.has("cmd") && !payload.get("cmd").isJsonNull()) {
+                String cmd = null;
+                try {
+                    cmd = payload.get("cmd").getAsString();
+                } catch (Exception e) {
+                    log.error("解析 cmd 字段失败: {}", e.getMessage());
+                    return;
+                }
 
                 if ("delete".equals(cmd)) {
                     log.info("删除设备: deviceId={}", deviceId);
@@ -140,10 +159,42 @@ public class MqttMessageHandler implements MessageHandler {
         log.info("更新设备状态: deviceId={}, status={}", deviceId, payload);
 
         try {
-            String deviceName = payload.has("name") ? payload.get("name").getAsString() : null;
-            String deviceType = payload.has("type") ? payload.get("type").getAsString() : null;
-            String status = payload.has("status") ? payload.get("status").getAsString() : null;
-            boolean isRunning = payload.has("isRunning") ? payload.get("isRunning").getAsBoolean() : false;
+            // 安全地获取设备信息
+            String deviceName = null;
+            if (payload.has("name") && !payload.get("name").isJsonNull()) {
+                try {
+                    deviceName = payload.get("name").getAsString();
+                } catch (Exception e) {
+                    log.warn("解析 name 字段失败: {}", e.getMessage());
+                }
+            }
+            
+            String deviceType = null;
+            if (payload.has("type") && !payload.get("type").isJsonNull()) {
+                try {
+                    deviceType = payload.get("type").getAsString();
+                } catch (Exception e) {
+                    log.warn("解析 type 字段失败: {}", e.getMessage());
+                }
+            }
+            
+            String status = null;
+            if (payload.has("status") && !payload.get("status").isJsonNull()) {
+                try {
+                    status = payload.get("status").getAsString();
+                } catch (Exception e) {
+                    log.warn("解析 status 字段失败: {}", e.getMessage());
+                }
+            }
+            
+            boolean isRunning = false;
+            if (payload.has("isRunning") && !payload.get("isRunning").isJsonNull()) {
+                try {
+                    isRunning = payload.get("isRunning").getAsBoolean();
+                } catch (Exception e) {
+                    log.warn("解析 isRunning 字段失败: {}", e.getMessage());
+                }
+            }
 
             saveDeviceStatusCache(deviceId, deviceName, deviceType, status, isRunning, payload);
 
@@ -182,10 +233,21 @@ public class MqttMessageHandler implements MessageHandler {
     }
 
     private void handleCommandResponse(JsonObject payload) {
-        if (payload.has("commandId")) {
-            String commandId = payload.get("commandId").getAsString();
-            boolean success = payload.has("success") ? payload.get("success").getAsBoolean() : false;
-            log.info("命令执行结果 - CommandId: {}, Success: {}", commandId, success);
+        if (payload.has("commandId") && !payload.get("commandId").isJsonNull()) {
+            try {
+                String commandId = payload.get("commandId").getAsString();
+                boolean success = false;
+                if (payload.has("success") && !payload.get("success").isJsonNull()) {
+                    try {
+                        success = payload.get("success").getAsBoolean();
+                    } catch (Exception e) {
+                        log.warn("解析 success 字段失败: {}", e.getMessage());
+                    }
+                }
+                log.info("命令执行结果 - CommandId: {}, Success: {}", commandId, success);
+            } catch (Exception e) {
+                log.error("解析命令响应失败: {}", e.getMessage());
+            }
         }
     }
 
@@ -200,7 +262,16 @@ public class MqttMessageHandler implements MessageHandler {
         if (cacheOpt.isPresent()) {
             DeviceStatusCache cache = cacheOpt.get();
             if (cache.getProperties() != null) {
-                return gson.fromJson(cache.getProperties(), JsonObject.class);
+                try {
+                    JsonElement element = JsonParser.parseString(cache.getProperties());
+                    if (element.isJsonObject()) {
+                        return element.getAsJsonObject();
+                    } else {
+                        log.warn("设备 {} 的属性不是 JSON 对象: {}", deviceId, cache.getProperties());
+                    }
+                } catch (Exception e) {
+                    log.error("解析设备 {} 的属性失败: {}", deviceId, e.getMessage());
+                }
             }
         }
         return null;
@@ -213,7 +284,16 @@ public class MqttMessageHandler implements MessageHandler {
         List<DeviceStatusCache> allCaches = deviceStatusCacheRepository.findAll();
         for (DeviceStatusCache cache : allCaches) {
             if (!result.containsKey(cache.getDeviceId()) && cache.getProperties() != null) {
-                result.put(cache.getDeviceId(), gson.fromJson(cache.getProperties(), JsonObject.class));
+                try {
+                    JsonElement element = JsonParser.parseString(cache.getProperties());
+                    if (element.isJsonObject()) {
+                        result.put(cache.getDeviceId(), element.getAsJsonObject());
+                    } else {
+                        log.warn("设备 {} 的属性不是 JSON 对象: {}", cache.getDeviceId(), cache.getProperties());
+                    }
+                } catch (Exception e) {
+                    log.error("解析设备 {} 的属性失败: {}", cache.getDeviceId(), e.getMessage());
+                }
             }
         }
 

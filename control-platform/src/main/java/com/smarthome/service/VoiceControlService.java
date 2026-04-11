@@ -11,6 +11,7 @@ import com.smarthome.mqtt.MqttService;
 import com.smarthome.model.dto.DeviceStatus;
 import com.smarthome.model.dto.TextResponse;
 import com.smarthome.model.entity.Device;
+import com.smarthome.model.entity.DeviceStatusHistory;
 import com.smarthome.scene.SceneService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -50,9 +51,18 @@ public class VoiceControlService {
     private DeviceService deviceService;
 
     @Autowired
+    private CommandRecordService commandRecordService;
+
+    @Autowired
     private Gson gson;
 
     public TextResponse processTextCommand(String text, String sessionId) {
+        // 创建指令记录
+        com.smarthome.model.entity.CommandRecord commandRecord = commandRecordService.createCommandRecord(
+            text, "TEXT", sessionId, null, null
+        );
+        Long commandId = commandRecord != null ? commandRecord.getId() : null;
+
         try {
             if (sessionId == null || !conversationService.sessionExists(sessionId)) {
                 sessionId = conversationService.createSession();
@@ -68,7 +78,14 @@ public class VoiceControlService {
             if (localResponse != null) {
                 log.info("使用本地解析: {}", localResponse);
                 conversationService.addMessage(sessionId, "assistant", localResponse.toString());
-                return processAIResponse(localResponse, sessionId, history);
+                
+                // 更新 AI 结果（本地解析）
+                if (commandId != null) {
+                    commandRecordService.updateAIResult(commandId, localResponse, "local");
+                }
+                
+                TextResponse response = processAIResponse(localResponse, sessionId, history, commandId);
+                return response;
             }
 
             JsonObject aiResponse = deepSeekService.generateResponse(text, history);
@@ -77,25 +94,62 @@ public class VoiceControlService {
                 TextResponse errorResponse = new TextResponse();
                 errorResponse.setSuccess(false);
                 errorResponse.setMessage("AI服务暂时不可用");
+                
+                // 更新执行状态为失败
+                if (commandId != null) {
+                    commandRecordService.updateExecutionStatus(commandId, 
+                        com.smarthome.model.entity.CommandRecord.ExecutionStatus.FAILED, 
+                        null, "AI服务暂时不可用");
+                }
+                
                 return errorResponse;
             }
 
+            // 更新 AI 结果
+            if (commandId != null) {
+                commandRecordService.updateAIResult(commandId, aiResponse, "deepseek");
+            }
+
             // 检查是否是错误响应
-            if (aiResponse.has("intent") && "error".equals(aiResponse.get("intent").getAsString())) {
-                log.warn("AI服务返回错误，尝试本地解析: {}", aiResponse.get("message").getAsString());
-                JsonObject fallbackResponse = parseLocalCommand(text);
-                if (fallbackResponse != null) {
-                    conversationService.addMessage(sessionId, "assistant", fallbackResponse.toString());
-                    return processAIResponse(fallbackResponse, sessionId, history);
+            if (aiResponse.has("intent")) {
+                try {
+                    String intent = aiResponse.get("intent").getAsString();
+                    if ("error".equals(intent)) {
+                        String errorMessage = aiResponse.has("message") && !aiResponse.get("message").isJsonNull() 
+                            ? aiResponse.get("message").getAsString() 
+                            : "未知错误";
+                        log.warn("AI服务返回错误，尝试本地解析: {}", errorMessage);
+                        JsonObject fallbackResponse = parseLocalCommand(text);
+                        if (fallbackResponse != null) {
+                            conversationService.addMessage(sessionId, "assistant", fallbackResponse.toString());
+                            
+                            // 更新为本地解析结果
+                            if (commandId != null) {
+                                commandRecordService.updateAIResult(commandId, fallbackResponse, "local-fallback");
+                            }
+                            
+                            return processAIResponse(fallbackResponse, sessionId, history, commandId);
+                        }
+                    }
+                } catch (Exception e) {
+                    log.warn("解析 intent 字段失败: {}", e.getMessage());
                 }
             }
 
             conversationService.addMessage(sessionId, "assistant", aiResponse.toString());
 
-            return processAIResponse(aiResponse, sessionId, history);
+            return processAIResponse(aiResponse, sessionId, history, commandId);
 
         } catch (Exception e) {
             log.error("处理文本命令失败", e);
+            
+            // 更新执行状态为失败
+            if (commandId != null) {
+                commandRecordService.updateExecutionStatus(commandId, 
+                    com.smarthome.model.entity.CommandRecord.ExecutionStatus.FAILED, 
+                    null, e.getMessage());
+            }
+            
             TextResponse response = new TextResponse();
             response.setSuccess(false);
             response.setMessage("处理失败: " + e.getMessage());
@@ -227,66 +281,131 @@ public class VoiceControlService {
         return result;
     }
 
-    private TextResponse processAIResponse(JsonObject aiResponse, String sessionId, JsonArray history) {
+    private TextResponse processAIResponse(JsonObject aiResponse, String sessionId, JsonArray history, Long commandId) {
+        // 设置执行开始时间
+        if (commandId != null) {
+            commandRecordService.setExecutedAt(commandId);
+        }
+        
         TextResponse response = new TextResponse();
         
-        if (!aiResponse.has("message") || aiResponse.get("message").isJsonNull()) {
-            response.setSuccess(false);
-            response.setMessage("AI响应格式错误");
-            return response;
+        // 安全地获取 message
+        String message = "未知响应";
+        if (aiResponse.has("message") && !aiResponse.get("message").isJsonNull()) {
+            try {
+                message = aiResponse.get("message").getAsString();
+            } catch (Exception e) {
+                log.warn("解析 message 字段失败: {}", e.getMessage());
+            }
         }
+        response.setResponse(message);
         
-        response.setResponse(aiResponse.get("message").getAsString());
-        
-        if (!aiResponse.has("confidence")) {
-            response.setSuccess(false);
-            return response;
+        // 安全地获取 confidence
+        double confidence = 0.0;
+        if (aiResponse.has("confidence") && !aiResponse.get("confidence").isJsonNull()) {
+            try {
+                confidence = aiResponse.get("confidence").getAsDouble();
+            } catch (Exception e) {
+                log.warn("解析 confidence 字段失败: {}", e.getMessage());
+            }
         }
-        
-        response.setSuccess(aiResponse.get("confidence").getAsDouble() > 0.3);
+        response.setSuccess(confidence > 0.3);
 
-        if (!aiResponse.has("intent")) {
-            response.setSuccess(false);
-            return response;
+        // 安全地获取 intent
+        String intent = "chat";
+        if (aiResponse.has("intent") && !aiResponse.get("intent").isJsonNull()) {
+            try {
+                intent = aiResponse.get("intent").getAsString();
+            } catch (Exception e) {
+                log.warn("解析 intent 字段失败: {}", e.getMessage());
+            }
         }
-        
-        String intent = aiResponse.get("intent").getAsString();
 
-        log.info("AI 响应 - 意图: {}, 置信度: {}, 消息: {}", 
-                intent, aiResponse.get("confidence").getAsDouble(), aiResponse.get("message").getAsString());
+        log.info("AI 响应 - 意图: {}, 置信度: {}, 消息: {}", intent, confidence, message);
 
         switch (intent) {
             case "device_control":
-                handleDeviceControl(aiResponse, response, history);
+                handleDeviceControl(aiResponse, response, history, commandId);
                 break;
             case "scene_control":
-                handleSceneControl(aiResponse, response);
+                handleSceneControl(aiResponse, response, commandId);
                 break;
             case "query_status":
-                handleQueryStatus(response);
+                handleQueryStatus(response, commandId);
                 break;
             case "chat":
                 response.setSuccess(true);
                 response.setMessage(aiResponse.get("message").getAsString());
+                // 更新指令状态为成功
+                if (commandId != null) {
+                    commandRecordService.updateExecutionStatus(commandId, 
+                        com.smarthome.model.entity.CommandRecord.ExecutionStatus.SUCCESS, 
+                        message, null);
+                }
                 break;
             case "ambiguous":
                 response.setSuccess(false);
                 response.setMessage("抱歉，我不太理解您的意思。能否再详细说明一下？");
+                if (commandId != null) {
+                    commandRecordService.updateExecutionStatus(commandId, 
+                        com.smarthome.model.entity.CommandRecord.ExecutionStatus.FAILED, 
+                        null, "指令不明确");
+                }
                 break;
             default:
                 response.setSuccess(false);
                 response.setMessage("无法识别的指令");
+                if (commandId != null) {
+                    commandRecordService.updateExecutionStatus(commandId, 
+                        com.smarthome.model.entity.CommandRecord.ExecutionStatus.FAILED, 
+                        null, "无法识别的指令");
+                }
         }
 
         return response;
     }
 
-    private void handleDeviceControl(JsonObject aiResponse, TextResponse response, JsonArray history) {
+    private void handleDeviceControl(JsonObject aiResponse, TextResponse response, JsonArray history, Long commandId) {
+        String targetDeviceId = null;
+        String finalDeviceName = null;
+        String finalDeviceType = null;
+        String action = "";
+        JsonObject parameters = new JsonObject();
+        
         try {
             log.info("开始处理设备控制 - AI响应: {}", aiResponse);
             
-            String deviceType = aiResponse.get("deviceType").getAsString();
-            String action = aiResponse.has("action") && !aiResponse.get("action").isJsonNull() ? aiResponse.get("action").getAsString() : "";
+            // 安全地获取 deviceType
+            String deviceType = null;
+            if (aiResponse.has("deviceType") && !aiResponse.get("deviceType").isJsonNull()) {
+                try {
+                    deviceType = aiResponse.get("deviceType").getAsString();
+                } catch (Exception e) {
+                    log.error("解析 deviceType 失败: {}", e.getMessage());
+                    response.setSuccess(false);
+                    response.setMessage("设备控制失败: deviceType 格式错误");
+                    // 更新指令状态为失败
+                    if (commandId != null) {
+                        commandRecordService.updateExecutionStatus(commandId, 
+                            com.smarthome.model.entity.CommandRecord.ExecutionStatus.FAILED, 
+                            null, "deviceType 格式错误");
+                    }
+                    return;
+                }
+            } else {
+                log.error("AI 响应缺少 deviceType 字段");
+                response.setSuccess(false);
+                response.setMessage("设备控制失败: 缺少 deviceType");
+                // 更新指令状态为失败
+                if (commandId != null) {
+                    commandRecordService.updateExecutionStatus(commandId, 
+                        com.smarthome.model.entity.CommandRecord.ExecutionStatus.FAILED, 
+                        null, "缺少 deviceType");
+                }
+                return;
+            }
+            
+            action = aiResponse.has("action") && !aiResponse.get("action").isJsonNull() ? aiResponse.get("action").getAsString() : "";
             
             log.info("设备类型: {}, 操作: {}", deviceType, action);
             
@@ -296,7 +415,6 @@ public class VoiceControlService {
                 log.info("使用默认action: {}", action);
             }
             
-            JsonObject parameters = new JsonObject();
             if (aiResponse.has("parameters")) {
                 try {
                     parameters = aiResponse.getAsJsonObject("parameters");
@@ -313,7 +431,6 @@ public class VoiceControlService {
             log.info("MQTT缓存中的设备数量: {}", allDevices.size());
             log.info("MQTT缓存中的设备: {}", allDevices.keySet());
             
-            String targetDeviceId = null;
             String deviceName = null;
 
             if (aiResponse.has("deviceId") && !aiResponse.get("deviceId").isJsonNull()) {
@@ -379,6 +496,12 @@ public class VoiceControlService {
                             log.error("❌ 自动创建设备失败: {}", e.getMessage(), e);
                             response.setSuccess(false);
                             response.setMessage("创建设备失败: " + e.getMessage());
+                            // 更新指令状态为失败
+                            if (commandId != null) {
+                                commandRecordService.updateExecutionStatus(commandId, 
+                                    com.smarthome.model.entity.CommandRecord.ExecutionStatus.FAILED, 
+                                    null, "创建设备失败: " + e.getMessage());
+                            }
                             return;
                         }
                     }
@@ -388,13 +511,29 @@ public class VoiceControlService {
             log.info("最终设备ID: {}, 设备名称: {}", targetDeviceId, deviceName);
 
             if (targetDeviceId != null) {
-                String finalDeviceName = deviceName != null ? deviceName : deviceType;
-                String finalDeviceType = mapDeviceType(deviceType);
+                finalDeviceName = deviceName != null ? deviceName : deviceType;
+                finalDeviceType = mapDeviceType(deviceType);
+                
+                // 更新指令记录的设备信息
+                if (commandId != null) {
+                    JsonObject deviceInfo = new JsonObject();
+                    deviceInfo.addProperty("deviceId", targetDeviceId);
+                    deviceInfo.addProperty("deviceType", finalDeviceType);
+                    deviceInfo.addProperty("action", action);
+                    deviceInfo.add("parameters", parameters);
+                    commandRecordService.updateAIResult(commandId, deviceInfo, null);
+                }
                 
                 if (!parentControlService.isUserWithinTimeLimit(null)) {
                     response.setSuccess(false);
                     response.setMessage("当前时间不允许控制设备");
                     log.warn("用户超出时间限制，无法控制设备");
+                    // 更新指令状态为拒绝
+                    if (commandId != null) {
+                        commandRecordService.updateExecutionStatus(commandId, 
+                            com.smarthome.model.entity.CommandRecord.ExecutionStatus.REJECTED, 
+                            null, "当前时间不允许控制设备");
+                    }
                     return;
                 }
 
@@ -402,8 +541,21 @@ public class VoiceControlService {
                     response.setSuccess(false);
                     response.setMessage("家长控制阻止了此操作");
                     log.warn("家长控制阻止了设备控制 - 设备ID: {}", targetDeviceId);
+                    // 更新指令状态为拒绝
+                    if (commandId != null) {
+                        commandRecordService.updateExecutionStatus(commandId, 
+                            com.smarthome.model.entity.CommandRecord.ExecutionStatus.REJECTED, 
+                            null, "家长控制阻止了此操作");
+                    }
                     return;
                 }
+
+                // 获取设备变更前的状态
+                JsonObject previousDeviceState = mqttMessageHandler.getDeviceStatus(targetDeviceId);
+                String previousStatus = previousDeviceState != null && previousDeviceState.has("status") 
+                    ? previousDeviceState.get("status").getAsString() : "unknown";
+                JsonObject previousProperties = previousDeviceState != null && previousDeviceState.has("properties")
+                    ? previousDeviceState.getAsJsonObject("properties") : new JsonObject();
 
                 // 发送设备创建消息到家电平台，确保设备存在
                 if (!isNewDevice) {
@@ -434,42 +586,132 @@ public class VoiceControlService {
                             null, 
                             "system"
                     );
+                    
+                    // 更新指令状态为成功
+                    if (commandId != null) {
+                        commandRecordService.updateExecutionStatus(commandId, 
+                            com.smarthome.model.entity.CommandRecord.ExecutionStatus.SUCCESS, 
+                            response.getMessage(), null);
+                    }
                     return;
                 }
 
                 mqttService.sendCommand(targetDeviceId, action, parameters);
                 response.setSuccess(true);
-                
+
                 if (aiResponse.has("message") && !aiResponse.get("message").isJsonNull()) {
                     response.setMessage(aiResponse.get("message").getAsString());
                 } else {
                     response.setMessage("设备控制成功");
                 }
-                
+
                 log.info("设备控制成功 - 设备ID: {}, 操作: {}, 参数: {}", targetDeviceId, action, parameters);
+
+                // 等待一小段时间获取设备新状态
+                try {
+                    Thread.sleep(500);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+
+                // 添加设备状态到响应
+                JsonObject currentDeviceState = null;
+                try {
+                    DeviceStatus deviceStatus = new DeviceStatus();
+                    deviceStatus.setDeviceId(targetDeviceId);
+                    deviceStatus.setDeviceName(finalDeviceName);
+
+                    // 从 MQTT 缓存获取最新设备状态
+                    currentDeviceState = mqttMessageHandler.getDeviceStatus(targetDeviceId);
+                    if (currentDeviceState != null) {
+                        String currentStatus = currentDeviceState.has("status") && !currentDeviceState.get("status").isJsonNull()
+                            ? currentDeviceState.get("status").getAsString() : "unknown";
+                        deviceStatus.setStatus(currentStatus);
+
+                        if (currentDeviceState.has("properties") && !currentDeviceState.get("properties").isJsonNull()) {
+                            try {
+                                Type mapType = new TypeToken<Map<String, Object>>() {}.getType();
+                                Map<String, Object> properties = gson.fromJson(currentDeviceState.get("properties"), mapType);
+                                deviceStatus.setProperties(properties);
+                            } catch (Exception e) {
+                                log.warn("解析设备属性失败: {}", e.getMessage());
+                                deviceStatus.setProperties(null);
+                            }
+                        }
+                    } else {
+                        deviceStatus.setStatus("unknown");
+                    }
+
+                    response.setDeviceStatuses(new DeviceStatus[]{deviceStatus});
+                    log.info("添加设备状态到响应: {}", deviceStatus);
+                    
+                    // 更新设备响应到指令记录
+                    if (commandId != null) {
+                        commandRecordService.updateDeviceResponse(commandId, 
+                            currentDeviceState != null ? currentDeviceState.toString() : null, 
+                            currentDeviceState);
+                    }
+                } catch (Exception e) {
+                    log.warn("获取设备状态失败: {}", e.getMessage());
+                }
 
                 Type mapType = new TypeToken<Map<String, Object>>() {}.getType();
                 Map<String, Object> paramsMap = gson.fromJson(parameters, mapType);
-                
+
                 deviceLogService.logDeviceOperation(
-                        targetDeviceId, 
-                        finalDeviceName, 
-                        action, 
-                        paramsMap, 
-                        "success", 
-                        null, 
+                        targetDeviceId,
+                        finalDeviceName,
+                        action,
+                        paramsMap,
+                        "success",
+                        null,
                         "system"
                 );
+                
+                // 记录设备状态变更
+                if (currentDeviceState != null) {
+                    String currentStatus = currentDeviceState.has("status") 
+                        ? currentDeviceState.get("status").getAsString() : "unknown";
+                    JsonObject currentProperties = currentDeviceState.has("properties")
+                        ? currentDeviceState.getAsJsonObject("properties") : new JsonObject();
+                    
+                    commandRecordService.recordDeviceStatusChange(
+                        targetDeviceId, finalDeviceName, finalDeviceType,
+                        currentStatus, previousStatus,
+                        currentProperties, previousProperties,
+                        DeviceStatusHistory.ChangeReason.COMMAND,
+                        commandId, "system"
+                    );
+                }
+                
+                // 更新指令状态为成功
+                if (commandId != null) {
+                    commandRecordService.updateExecutionStatus(commandId, 
+                        com.smarthome.model.entity.CommandRecord.ExecutionStatus.SUCCESS, 
+                        response.getMessage(), null);
+                }
             } else {
                 response.setSuccess(false);
                 response.setMessage("未找到指定的设备: " + deviceType);
                 log.warn("未找到设备类型: {} (映射后: {}), 可用设备: {}", deviceType, mapDeviceType(deviceType), allDevices.keySet());
+                // 更新指令状态为失败
+                if (commandId != null) {
+                    commandRecordService.updateExecutionStatus(commandId, 
+                        com.smarthome.model.entity.CommandRecord.ExecutionStatus.FAILED, 
+                        null, "未找到指定的设备: " + deviceType);
+                }
             }
 
         } catch (Exception e) {
             log.error("设备控制失败", e);
             response.setSuccess(false);
             response.setMessage("设备控制失败: " + e.getMessage());
+            // 更新指令状态为失败
+            if (commandId != null) {
+                commandRecordService.updateExecutionStatus(commandId, 
+                    com.smarthome.model.entity.CommandRecord.ExecutionStatus.FAILED, 
+                    null, e.getMessage());
+            }
         }
     }
 
@@ -543,65 +785,149 @@ public class VoiceControlService {
         }
     }
 
-    private void handleSceneControl(JsonObject aiResponse, TextResponse response) {
+    private void handleSceneControl(JsonObject aiResponse, TextResponse response, Long commandId) {
         try {
-            if (!aiResponse.has("sceneId")) {
+            if (!aiResponse.has("sceneId") || aiResponse.get("sceneId").isJsonNull()) {
                 log.warn("AI 响应中缺少 sceneId 字段");
                 response.setSuccess(false);
                 response.setMessage("场景ID缺失");
+                if (commandId != null) {
+                    commandRecordService.updateExecutionStatus(commandId, 
+                        com.smarthome.model.entity.CommandRecord.ExecutionStatus.FAILED, 
+                        null, "场景ID缺失");
+                }
                 return;
             }
 
-            String sceneId = aiResponse.get("sceneId").getAsString();
+            String sceneId = null;
+            try {
+                sceneId = aiResponse.get("sceneId").getAsString();
+            } catch (Exception e) {
+                log.error("解析 sceneId 失败: {}", e.getMessage());
+                response.setSuccess(false);
+                response.setMessage("场景ID格式错误");
+                if (commandId != null) {
+                    commandRecordService.updateExecutionStatus(commandId, 
+                        com.smarthome.model.entity.CommandRecord.ExecutionStatus.FAILED, 
+                        null, "场景ID格式错误");
+                }
+                return;
+            }
             
             if (sceneId == null || sceneId.trim().isEmpty()) {
                 log.warn("AI 响应中 sceneId 为空，可能是错误识别");
                 response.setSuccess(false);
                 response.setMessage("场景ID为空，请明确指定场景名称");
+                if (commandId != null) {
+                    commandRecordService.updateExecutionStatus(commandId, 
+                        com.smarthome.model.entity.CommandRecord.ExecutionStatus.FAILED, 
+                        null, "场景ID为空");
+                }
                 return;
             }
             
-            String sceneName = aiResponse.has("sceneName") ? aiResponse.get("sceneName").getAsString() : sceneId;
+            String sceneName = sceneId;
+            if (aiResponse.has("sceneName") && !aiResponse.get("sceneName").isJsonNull()) {
+                try {
+                    sceneName = aiResponse.get("sceneName").getAsString();
+                } catch (Exception e) {
+                    log.warn("解析 sceneName 失败: {}", e.getMessage());
+                }
+            }
 
             sceneService.executeScene(sceneId);
             response.setSuccess(true);
             response.setMessage("场景执行成功: " + sceneName);
             log.info("场景执行成功: {}", sceneId);
+            
+            // 更新指令状态为成功
+            if (commandId != null) {
+                commandRecordService.updateExecutionStatus(commandId, 
+                    com.smarthome.model.entity.CommandRecord.ExecutionStatus.SUCCESS, 
+                    response.getMessage(), null);
+            }
 
         } catch (Exception e) {
             log.error("场景控制失败", e);
             response.setSuccess(false);
             response.setMessage("场景执行失败: " + e.getMessage());
+            if (commandId != null) {
+                commandRecordService.updateExecutionStatus(commandId, 
+                    com.smarthome.model.entity.CommandRecord.ExecutionStatus.FAILED, 
+                    null, e.getMessage());
+            }
         }
     }
 
-    private void handleQueryStatus(TextResponse response) {
+    private void handleQueryStatus(TextResponse response, Long commandId) {
         try {
             Map<String, JsonObject> allDevices = mqttMessageHandler.getAllDeviceStatuses();
             List<DeviceStatus> deviceStatuses = new ArrayList<>();
 
             for (Map.Entry<String, JsonObject> entry : allDevices.entrySet()) {
-                JsonObject device = entry.getValue();
-                DeviceStatus status = new DeviceStatus();
-                status.setDeviceId(entry.getKey());
-                status.setDeviceName(device.has("name") ? device.get("name").getAsString() : "未知设备");
-                status.setStatus(device.has("status") ? device.get("status").getAsString() : "unknown");
-                
-                if (device.has("properties")) {
-                    Type mapType = new TypeToken<Map<String, Object>>() {}.getType();
-                    Map<String, Object> properties = gson.fromJson(device.get("properties"), mapType);
-                    status.setProperties(properties);
-                } else {
-                    status.setProperties(null);
+                try {
+                    JsonObject device = entry.getValue();
+                    DeviceStatus status = new DeviceStatus();
+                    status.setDeviceId(entry.getKey());
+                    
+                    // 安全地获取设备名称
+                    String deviceName = "未知设备";
+                    if (device.has("name") && !device.get("name").isJsonNull()) {
+                        try {
+                            deviceName = device.get("name").getAsString();
+                        } catch (Exception e) {
+                            log.warn("解析设备名称失败: {}", e.getMessage());
+                        }
+                    }
+                    status.setDeviceName(deviceName);
+                    
+                    // 安全地获取设备状态
+                    String deviceStatus = "unknown";
+                    if (device.has("status") && !device.get("status").isJsonNull()) {
+                        try {
+                            deviceStatus = device.get("status").getAsString();
+                        } catch (Exception e) {
+                            log.warn("解析设备状态失败: {}", e.getMessage());
+                        }
+                    }
+                    status.setStatus(deviceStatus);
+                    
+                    // 安全地获取设备属性
+                    if (device.has("properties") && !device.get("properties").isJsonNull()) {
+                        try {
+                            Type mapType = new TypeToken<Map<String, Object>>() {}.getType();
+                            Map<String, Object> properties = gson.fromJson(device.get("properties"), mapType);
+                            status.setProperties(properties);
+                        } catch (Exception e) {
+                            log.warn("解析设备属性失败: {}", e.getMessage());
+                            status.setProperties(null);
+                        }
+                    } else {
+                        status.setProperties(null);
+                    }
+                    
+                    deviceStatuses.add(status);
+                } catch (Exception e) {
+                    log.error("处理设备状态失败: {}", e.getMessage());
                 }
-                
-                deviceStatuses.add(status);
             }
 
             response.setDeviceStatuses(deviceStatuses.toArray(new DeviceStatus[0]));
+            
+            // 更新指令状态为成功
+            if (commandId != null) {
+                commandRecordService.updateExecutionStatus(commandId, 
+                    com.smarthome.model.entity.CommandRecord.ExecutionStatus.SUCCESS, 
+                    "查询设备状态成功", null);
+            }
 
         } catch (Exception e) {
             log.error("查询设备状态失败", e);
+            if (commandId != null) {
+                commandRecordService.updateExecutionStatus(commandId, 
+                    com.smarthome.model.entity.CommandRecord.ExecutionStatus.FAILED, 
+                    null, e.getMessage());
+            }
         }
     }
 
