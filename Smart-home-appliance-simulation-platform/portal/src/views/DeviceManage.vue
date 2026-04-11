@@ -88,23 +88,69 @@ const newDevice = ref({
   type: 'air_conditioner'
 })
 
+// 计算新设备的自动排列位置
+const calculateAutoPosition = (): { x: number, y: number } => {
+  const existingDevices = deviceStore.devices
+  const canvasWidth = 800 // 画布宽度
+  const canvasHeight = 600 // 画布高度
+  const deviceWidth = 80 // 设备图标宽度
+  const deviceHeight = 80 // 设备图标高度
+  const gap = 20 // 设备间距
+  
+  // 如果没有现有设备，从左上角开始
+  if (existingDevices.length === 0) {
+    return { x: 50, y: 50 }
+  }
+  
+  // 尝试找到一个不重叠的位置
+  const cols = Math.floor((canvasWidth - 100) / (deviceWidth + gap))
+  
+  for (let row = 0; row < 10; row++) {
+    for (let col = 0; col < cols; col++) {
+      const x = 50 + col * (deviceWidth + gap)
+      const y = 50 + row * (deviceHeight + gap)
+      
+      // 检查这个位置是否与现有设备重叠
+      const isOverlapping = existingDevices.some(d => {
+        const dx = Math.abs(d.position.x - x)
+        const dy = Math.abs(d.position.y - y)
+        return dx < deviceWidth && dy < deviceHeight
+      })
+      
+      if (!isOverlapping) {
+        return { x, y }
+      }
+    }
+  }
+  
+  // 如果找不到不重叠的位置，使用随机位置
+  return {
+    x: 50 + Math.random() * (canvasWidth - 150),
+    y: 50 + Math.random() * (canvasHeight - 150)
+  }
+}
+
 const handleAddDevice = async () => {
   try {
+    // 计算自动排列位置
+    const position = calculateAutoPosition()
+    
     const device: Device = {
       ...newDevice.value,
       status: 'off',
-      position: { x: 0, y: 0 },
+      position: position,
       properties: {},
       isRunning: false,
       createdAt: new Date().toISOString(),
       userId: 1
     } as Device
 
-    // 通过MQTT发送设备创建请求
+    // 通过MQTT发送设备创建请求（包含位置信息）
     const createRequest = {
       deviceId: device.id,
       deviceType: device.type,
-      deviceName: device.name
+      deviceName: device.name,
+      position: position
     }
     mqttStore.publish('smart/home/device/create', JSON.stringify(createRequest))
     

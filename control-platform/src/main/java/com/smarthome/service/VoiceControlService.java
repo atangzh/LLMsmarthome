@@ -180,13 +180,35 @@ public class VoiceControlService {
         String action = null;
         JsonObject parameters = new JsonObject();
         
-        // 解析设备类型
-        if (lowerText.contains("空调") || lowerText.contains("冷气")) {
+        // 解析设备类型 - 注意：必须优先匹配更具体的设备类型
+        // 照明系统 - 按特异性从高到低排序
+        if (lowerText.contains("灯带") || lowerText.contains("灯条")) {
+            log.info("本地解析 - 匹配到灯带");
+            deviceType = "light_strip";
+            deviceName = "灯带";
+        } else if (lowerText.contains("台灯") || lowerText.contains("书桌灯")) {
+            log.info("本地解析 - 匹配到台灯");
+            deviceType = "desk_lamp";
+            deviceName = "台灯";
+        } else if (lowerText.contains("落地灯") || lowerText.contains("立灯")) {
+            log.info("本地解析 - 匹配到落地灯");
+            deviceType = "floor_lamp";
+            deviceName = "落地灯";
+        } else if (lowerText.contains("氛围灯") || lowerText.contains("彩灯")) {
+            log.info("本地解析 - 匹配到氛围灯");
+            deviceType = "ambilight";
+            deviceName = "氛围灯";
+        } else if (lowerText.contains("顶灯") || lowerText.contains("吊灯")) {
+            log.info("本地解析 - 匹配到顶灯");
+            deviceType = "ceiling_light";
+            deviceName = "顶灯";
+        } else if (lowerText.contains("空调") || lowerText.contains("冷气")) {
             log.info("本地解析 - 匹配到空调");
             deviceType = "air_conditioner";
             deviceName = "空调";
-        } else if (lowerText.contains("灯") || lowerText.contains("顶灯")) {
-            log.info("本地解析 - 匹配到灯/顶灯");
+        } else if (lowerText.contains("灯") || lowerText.contains("灯光")) {
+            // 只有当没有匹配到具体灯类型时，才使用默认的顶灯
+            log.info("本地解析 - 匹配到通用灯，使用默认顶灯");
             deviceType = "ceiling_light";
             deviceName = "顶灯";
         } else if (lowerText.contains("电视") || lowerText.contains("tv")) {
@@ -234,26 +256,21 @@ public class VoiceControlService {
         
         log.info("本地解析 - 设备类型: {}, 设备名称: {}", deviceType, deviceName);
         
-        // 解析操作类型
-        if (lowerText.contains("打开") || lowerText.contains("开") || lowerText.contains("启动")) {
-            log.info("本地解析 - 匹配到打开操作");
-            action = "turnOn";
-        } else if (lowerText.contains("关闭") || lowerText.contains("关") || lowerText.contains("停止")) {
-            action = "turnOff";
-        } else if (lowerText.contains("切换")) {
-            action = "toggle";
-        } else {
-            action = "turnOn"; // 默认操作
-        }
+        // 先解析参数（温度、亮度等）
+        boolean hasTempParam = false;
+        boolean hasBrightnessParam = false;
         
-        // 解析温度参数
-        if (lowerText.contains("度") || lowerText.contains("°")) {
+        // 解析温度参数 - 支持 "度"、"°"、"摄氏度" 以及 "调到XX" 格式
+        if (lowerText.contains("度") || lowerText.contains("°") || lowerText.contains("摄氏度") || 
+            lowerText.contains("调到") || lowerText.contains("设为") || lowerText.contains("设置")) {
             java.util.regex.Pattern pattern = java.util.regex.Pattern.compile("(\\d+)");
             java.util.regex.Matcher matcher = pattern.matcher(text);
             if (matcher.find()) {
                 int temp = Integer.parseInt(matcher.group(1));
                 if (temp >= 16 && temp <= 32) {
                     parameters.addProperty("temp", temp);
+                    hasTempParam = true;
+                    log.info("本地解析 - 提取到温度: {}°C", temp);
                 }
             }
         }
@@ -266,19 +283,224 @@ public class VoiceControlService {
                 int brightness = Integer.parseInt(matcher.group(1));
                 if (brightness >= 0 && brightness <= 100) {
                     parameters.addProperty("brightness", brightness);
+                    hasBrightnessParam = true;
                 }
             }
+        }
+        
+        // 判断操作类型
+        // 优先检查是否是属性调节操作
+        if (hasTempParam || hasBrightnessParam || 
+            lowerText.contains("调到") || lowerText.contains("设为") || lowerText.contains("设置")) {
+            action = "setProperty";
+            log.info("本地解析 - 匹配到属性调节操作: setProperty");
+        } else if (lowerText.contains("打开") || lowerText.contains("开启") || lowerText.contains("启动")) {
+            action = "turnOn";
+            log.info("本地解析 - 匹配到打开操作: turnOn");
+        } else if (lowerText.contains("关闭") || lowerText.contains("关掉") || lowerText.contains("停止")) {
+            action = "turnOff";
+            log.info("本地解析 - 匹配到关闭操作: turnOff");
+        } else if (lowerText.contains("切换")) {
+            action = "toggle";
+            log.info("本地解析 - 匹配到切换操作: toggle");
+        } else {
+            action = "turnOn"; // 默认操作
+            log.info("本地解析 - 使用默认操作: turnOn");
         }
         
         result.addProperty("intent", "device_control");
         result.addProperty("deviceType", deviceType);
         result.addProperty("action", action);
         result.add("parameters", parameters);
-        result.addProperty("message", "正在" + (action.equals("turnOn") ? "打开" : action.equals("turnOff") ? "关闭" : "控制") + deviceName);
+        
+        // 生成更自然、多样化的响应消息
+        String responseMessage = generateNaturalResponse(deviceName, action, deviceType);
+        result.addProperty("message", responseMessage);
         
         System.out.println("[DEBUG] 本地解析 - 成功解析: intent=device_control, deviceType=" + deviceType + ", action=" + action);
         
         return result;
+    }
+
+    /**
+     * 生成自然、多样化的设备控制响应消息
+     */
+    private String generateNaturalResponse(String deviceName, String action, String deviceType) {
+        java.util.Random random = new java.util.Random();
+        
+        // 打开设备的响应模板
+        String[] turnOnResponses = {
+            "{device}已开启，希望您使用愉快",
+            "{device}已经为您打开了",
+            "好的，{device}已启动",
+            "{device}开启成功",
+            "已为您打开{device}",
+            "{device}现在处于开启状态"
+        };
+        
+        // 关闭设备的响应模板
+        String[] turnOffResponses = {
+            "{device}已关闭",
+            "{device}已经为您关掉了",
+            "好的，{device}已关闭",
+            "{device}关闭成功",
+            "已为您关闭{device}",
+            "{device}现在处于关闭状态"
+        };
+        
+        // 特殊设备的个性化响应
+        if ("air_conditioner".equals(deviceType)) {
+            if ("turnOn".equals(action)) {
+                String[] acOnResponses = {
+                    "空调已开启，正在为您调节室温",
+                    "空调启动了，稍等一下就会凉快起来",
+                    "好的，空调已打开，正在制冷中",
+                    "空调开启成功，享受清凉吧"
+                };
+                return acOnResponses[random.nextInt(acOnResponses.length)].replace("{device}", deviceName);
+            } else {
+                String[] acOffResponses = {
+                    "空调已关闭，节约能源从我做起",
+                    "空调关掉了，需要时再叫我",
+                    "好的，空调已停止运行"
+                };
+                return acOffResponses[random.nextInt(acOffResponses.length)].replace("{device}", deviceName);
+            }
+        }
+        
+        // 照明设备的个性化响应
+        if (deviceType.contains("light") || deviceType.contains("lamp")) {
+            if ("turnOn".equals(action)) {
+                String[] lightOnResponses = {
+                    "灯已点亮，希望光线让您满意",
+                    "灯光已开启，房间亮起来了",
+                    "好的，灯已打开",
+                    "已为您开灯"
+                };
+                return lightOnResponses[random.nextInt(lightOnResponses.length)].replace("{device}", deviceName);
+            } else {
+                String[] lightOffResponses = {
+                    "灯已熄灭，祝您休息愉快",
+                    "灯光已关闭",
+                    "好的，灯已关掉",
+                    "已为您关灯"
+                };
+                return lightOffResponses[random.nextInt(lightOffResponses.length)].replace("{device}", deviceName);
+            }
+        }
+        
+        // 窗帘的个性化响应
+        if ("curtain".equals(deviceType)) {
+            if ("turnOn".equals(action) || "open".equals(action)) {
+                String[] curtainOpenResponses = {
+                    "窗帘已拉开，阳光照进来了",
+                    "窗帘打开了，享受美好景色吧",
+                    "好的，窗帘已开启"
+                };
+                return curtainOpenResponses[random.nextInt(curtainOpenResponses.length)].replace("{device}", deviceName);
+            } else {
+                String[] curtainCloseResponses = {
+                    "窗帘已拉上，保护您的隐私",
+                    "窗帘关闭了，营造私密空间",
+                    "好的，窗帘已关好"
+                };
+                return curtainCloseResponses[random.nextInt(curtainCloseResponses.length)].replace("{device}", deviceName);
+            }
+        }
+        
+        // 电视的个性化响应
+        if ("smart_tv".equals(deviceType)) {
+            if ("turnOn".equals(action)) {
+                String[] tvOnResponses = {
+                    "电视已开启，享受精彩节目吧",
+                    "电视打开了，想看什么节目",
+                    "好的，电视已启动"
+                };
+                return tvOnResponses[random.nextInt(tvOnResponses.length)].replace("{device}", deviceName);
+            } else {
+                String[] tvOffResponses = {
+                    "电视已关闭，休息一下眼睛吧",
+                    "电视关掉了，做些其他事情吧",
+                    "好的，电视已关闭"
+                };
+                return tvOffResponses[random.nextInt(tvOffResponses.length)].replace("{device}", deviceName);
+            }
+        }
+        
+        // 音箱的个性化响应
+        if ("smart_speaker".equals(deviceType)) {
+            if ("turnOn".equals(action)) {
+                String[] speakerOnResponses = {
+                    "音箱已开启，来点音乐怎么样",
+                    "音响打开了，准备好聆听了吗",
+                    "好的，音箱已启动"
+                };
+                return speakerOnResponses[random.nextInt(speakerOnResponses.length)].replace("{device}", deviceName);
+            } else {
+                String[] speakerOffResponses = {
+                    "音箱已关闭，享受宁静时光",
+                    "音响关掉了，需要安静的时候到了",
+                    "好的，音箱已关闭"
+                };
+                return speakerOffResponses[random.nextInt(speakerOffResponses.length)].replace("{device}", deviceName);
+            }
+        }
+        
+        // setProperty 操作的响应（属性调整）
+        if ("setProperty".equals(action)) {
+            // 空调温度调节
+            if ("air_conditioner".equals(deviceType)) {
+                String[] acTempResponses = {
+                    "温度已调节，马上就能感受到变化",
+                    "空调温度设置好了，正在为您调节",
+                    "温度调整完成，稍等一下就会舒适了",
+                    "已按您的要求调节温度"
+                };
+                return acTempResponses[random.nextInt(acTempResponses.length)];
+            }
+            // 灯光亮度调节
+            if (deviceType.contains("light") || deviceType.contains("lamp")) {
+                String[] lightBrightnessResponses = {
+                    "亮度已调节，希望这个光线让您满意",
+                    "灯光亮度调整好了",
+                    "已为您调节灯光亮度",
+                    "光线已按您的要求调整"
+                };
+                return lightBrightnessResponses[random.nextInt(lightBrightnessResponses.length)];
+            }
+            // 窗帘开合度调节
+            if ("curtain".equals(deviceType)) {
+                String[] curtainAdjustResponses = {
+                    "窗帘位置已调整",
+                    "窗帘开合度已调节好",
+                    "已为您调整窗帘",
+                    "窗帘已按您的要求调整"
+                };
+                return curtainAdjustResponses[random.nextInt(curtainAdjustResponses.length)];
+            }
+            // 音箱音量调节
+            if ("smart_speaker".equals(deviceType)) {
+                String[] volumeAdjustResponses = {
+                    "音量已调节",
+                    "声音大小已调整",
+                    "已为您调节音量",
+                    "音量已按您的要求设置"
+                };
+                return volumeAdjustResponses[random.nextInt(volumeAdjustResponses.length)];
+            }
+            // 通用属性调整响应
+            String[] setPropertyResponses = {
+                "{device}已按您的要求调整",
+                "{device}设置完成",
+                "已为您调节{device}",
+                "{device}参数已调整"
+            };
+            return setPropertyResponses[random.nextInt(setPropertyResponses.length)].replace("{device}", deviceName);
+        }
+        
+        // 默认响应
+        String[] responses = "turnOn".equals(action) ? turnOnResponses : turnOffResponses;
+        return responses[random.nextInt(responses.length)].replace("{device}", deviceName);
     }
 
     private TextResponse processAIResponse(JsonObject aiResponse, String sessionId, JsonArray history, Long commandId) {
@@ -431,6 +653,16 @@ public class VoiceControlService {
             log.info("MQTT缓存中的设备数量: {}", allDevices.size());
             log.info("MQTT缓存中的设备: {}", allDevices.keySet());
             
+            // 打印每个设备的详细信息以便调试
+            for (Map.Entry<String, JsonObject> entry : allDevices.entrySet()) {
+                JsonObject device = entry.getValue();
+                String deviceTypeInCache = device.has("type") && !device.get("type").isJsonNull() 
+                    ? device.get("type").getAsString() : "null";
+                String deviceNameInCache = device.has("name") && !device.get("name").isJsonNull() 
+                    ? device.get("name").getAsString() : "null";
+                log.info("MQTT缓存设备详情 - ID: {}, 类型: {}, 名称: {}", entry.getKey(), deviceTypeInCache, deviceNameInCache);
+            }
+            
             String deviceName = null;
 
             if (aiResponse.has("deviceId") && !aiResponse.get("deviceId").isJsonNull()) {
@@ -440,20 +672,35 @@ public class VoiceControlService {
                 String mappedDeviceType = mapDeviceType(deviceType);
                 log.info("查找设备 - AI返回类型: {}, 映射后类型: {}", deviceType, mappedDeviceType);
                 
+                // 先从MQTT缓存中查找
                 for (Map.Entry<String, JsonObject> entry : allDevices.entrySet()) {
                     JsonObject device = entry.getValue();
-                    if (device.has("type") && device.get("type").getAsString().equals(mappedDeviceType)) {
-                        targetDeviceId = entry.getKey();
-                        deviceName = device.has("name") ? device.get("name").getAsString() : deviceType;
-                        log.info("找到匹配设备 - ID: {}, 类型: {}", targetDeviceId, mappedDeviceType);
-                        break;
+                    if (device.has("type") && !device.get("type").isJsonNull()) {
+                        String typeInCache = device.get("type").getAsString();
+                        if (typeInCache.equals(mappedDeviceType)) {
+                            targetDeviceId = entry.getKey();
+                            deviceName = device.has("name") && !device.get("name").isJsonNull() 
+                                ? device.get("name").getAsString() : deviceType;
+                            log.info("从MQTT缓存找到匹配设备 - ID: {}, 类型: {}", targetDeviceId, mappedDeviceType);
+                            break;
+                        }
                     }
                 }
 
+                // 如果MQTT缓存中没有找到，从数据库中查找
                 if (targetDeviceId == null) {
-                    log.info("MQTT缓存中未找到设备，从数据库中查找");
+                    log.info("MQTT缓存中未找到设备，从数据库中查找类型: {}", mappedDeviceType);
                     var devices = deviceService.getDevicesByType(mappedDeviceType);
                     log.info("数据库中找到的设备数量: {}", devices.size());
+                    
+                    // 打印数据库中所有设备的信息以便调试
+                    var allDbDevices = deviceService.getAllDevices();
+                    log.info("数据库中所有设备数量: {}", allDbDevices.size());
+                    for (var dbDevice : allDbDevices) {
+                        log.info("数据库设备 - ID: {}, 类型: {}, 名称: {}", 
+                            dbDevice.getId(), dbDevice.getType(), dbDevice.getName());
+                    }
+                    
                     if (!devices.isEmpty()) {
                         var device = devices.get(0);
                         targetDeviceId = device.getId();
@@ -466,23 +713,35 @@ public class VoiceControlService {
                         String newDeviceId = mappedDeviceType + "_" + System.currentTimeMillis();
                         
                         try {
+                            // 计算自动排列位置
+                            JsonObject position = calculateAutoPosition();
+                            log.info("📍 为新设备计算位置: x={}, y={}", position.get("x").getAsInt(), position.get("y").getAsInt());
+                            
                             Device newDevice = new Device();
                             newDevice.setId(newDeviceId);
                             newDevice.setName(defaultDeviceName);
                             newDevice.setType(mappedDeviceType);
                             newDevice.setCreatedAt(java.time.LocalDateTime.now());
                             
+                            // 设置设备位置
+                            java.util.Map<String, Double> positionMap = new java.util.HashMap<>();
+                            positionMap.put("x", position.get("x").getAsDouble());
+                            positionMap.put("y", position.get("y").getAsDouble());
+                            newDevice.setPosition(positionMap);
+                            
                             Device createdDevice = deviceService.createDevice(newDevice);
                             targetDeviceId = createdDevice.getId();
                             deviceName = createdDevice.getName();
                             
-                            log.info("✅ 自动创建设备成功 - ID: {}, 名称: {}, 类型: {}", targetDeviceId, deviceName, mappedDeviceType);
+                            log.info("✅ 自动创建设备成功 - ID: {}, 名称: {}, 类型: {}, 位置: ({}, {})", 
+                                    targetDeviceId, deviceName, mappedDeviceType, 
+                                    position.get("x").getAsInt(), position.get("y").getAsInt());
                             
                             // 标记为新创建的设备
                             isNewDevice = true;
                             
                             boolean shouldAutoStart = "turnOn".equals(action);
-                            mqttService.publishDeviceCreate(newDeviceId, mappedDeviceType, defaultDeviceName, shouldAutoStart);
+                            mqttService.publishDeviceCreate(newDeviceId, mappedDeviceType, defaultDeviceName, shouldAutoStart, position);
                             
                             // 等待设备在家电平台创建完成
                             log.info("⏳ 等待设备在家电平台创建完成...");
@@ -726,26 +985,36 @@ public class VoiceControlService {
             case "televisions":
             case "smart_tv":
                 return "smart_tv";
-            case "light":
-            case "lights":
+            // 灯带 - 独立类型
             case "light_strip":
             case "light_strips":
+            case "灯带":
+            case "灯条":
+                return "light_strip";
+            // 氛围灯 - 独立类型
+            case "ambilight":
+            case "氛围灯":
+                return "ambilight";
+            // 台灯 - 独立类型
             case "desk_lamp":
             case "desk_lamps":
-            case "floor_lamp":
-            case "floor_lamps":
-            case "ambilight":
-            case "灯带":
-            case "氛围灯":
-            case "灯条":
             case "台灯":
             case "书桌灯":
+                return "desk_lamp";
+            // 落地灯 - 独立类型
+            case "floor_lamp":
+            case "floor_lamps":
             case "落地灯":
             case "立灯":
+                return "floor_lamp";
+            // 普通灯/灯光 - 通用类型
+            case "light":
+            case "lights":
             case "灯":
             case "灯光":
             case "电灯":
                 return "light";
+            // 顶灯/吊灯 - 独立类型
             case "ceiling_light":
             case "ceiling_lights":
             case "智能顶灯":
@@ -929,6 +1198,72 @@ public class VoiceControlService {
                     null, e.getMessage());
             }
         }
+    }
+
+    /**
+     * 计算新设备的自动排列位置
+     * 使用网格布局，避免设备重叠
+     */
+    private JsonObject calculateAutoPosition() {
+        // 画布尺寸和网格设置
+        final int CANVAS_WIDTH = 800;
+        final int CANVAS_HEIGHT = 600;
+        final int DEVICE_WIDTH = 80;
+        final int DEVICE_HEIGHT = 80;
+        final int GAP = 20;
+        final int START_X = 50;
+        final int START_Y = 50;
+        
+        // 获取所有现有设备
+        var allDevices = deviceService.getAllDevices();
+        
+        // 如果没有设备，从起始位置开始
+        if (allDevices.isEmpty()) {
+            JsonObject position = new JsonObject();
+            position.addProperty("x", START_X);
+            position.addProperty("y", START_Y);
+            return position;
+        }
+        
+        // 计算网格列数
+        int cols = (CANVAS_WIDTH - 100) / (DEVICE_WIDTH + GAP);
+        
+        // 尝试找到一个不重叠的位置
+        for (int row = 0; row < 10; row++) {
+            for (int col = 0; col < cols; col++) {
+                int x = START_X + col * (DEVICE_WIDTH + GAP);
+                int y = START_Y + row * (DEVICE_HEIGHT + GAP);
+                
+                // 检查这个位置是否与现有设备重叠
+                boolean isOverlapping = false;
+                for (var device : allDevices) {
+                    var devicePos = device.getPosition();
+                    if (devicePos != null && devicePos.containsKey("x") && devicePos.containsKey("y")) {
+                        int deviceX = devicePos.get("x").intValue();
+                        int deviceY = devicePos.get("y").intValue();
+                        int dx = Math.abs(deviceX - x);
+                        int dy = Math.abs(deviceY - y);
+                        if (dx < DEVICE_WIDTH && dy < DEVICE_HEIGHT) {
+                            isOverlapping = true;
+                            break;
+                        }
+                    }
+                }
+                
+                if (!isOverlapping) {
+                    JsonObject position = new JsonObject();
+                    position.addProperty("x", x);
+                    position.addProperty("y", y);
+                    return position;
+                }
+            }
+        }
+        
+        // 如果找不到不重叠的位置，使用随机位置
+        JsonObject position = new JsonObject();
+        position.addProperty("x", START_X + (int)(Math.random() * (CANVAS_WIDTH - 150)));
+        position.addProperty("y", START_Y + (int)(Math.random() * (CANVAS_HEIGHT - 150)));
+        return position;
     }
 
     private String getDefaultDeviceName(String deviceType) {

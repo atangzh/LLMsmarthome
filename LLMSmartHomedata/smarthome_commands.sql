@@ -394,6 +394,220 @@ CREATE TABLE IF NOT EXISTS statistics_daily (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='每日统计汇总表';
 
 -- ============================================
+-- 13. 设备类型定义表 (新增)
+-- ============================================
+CREATE TABLE IF NOT EXISTS device_type_definitions (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    device_type VARCHAR(50) NOT NULL UNIQUE,
+    device_name VARCHAR(100) NOT NULL,
+    category ENUM('LIGHTING', 'ENVIRONMENT', 'SECURITY', 'KITCHEN', 'ENTERTAINMENT', 'OTHER') NOT NULL,
+    description TEXT,
+    icon VARCHAR(100),
+    
+    -- 属性定义 (JSON格式存储属性列表)
+    property_definitions JSON,
+    
+    -- 默认属性值
+    default_properties JSON,
+    
+    -- 是否启用
+    is_active BOOLEAN DEFAULT TRUE,
+    
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    
+    INDEX idx_device_type (device_type),
+    INDEX idx_category (category),
+    INDEX idx_is_active (is_active)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='设备类型定义表';
+
+-- ============================================
+-- 14. 设备属性定义表 (新增)
+-- ============================================
+CREATE TABLE IF NOT EXISTS device_property_definitions (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    device_type VARCHAR(50) NOT NULL,
+    property_name VARCHAR(50) NOT NULL,
+    property_label VARCHAR(100) NOT NULL,
+    property_type ENUM('STRING', 'NUMBER', 'BOOLEAN', 'ENUM', 'RANGE', 'COLOR') NOT NULL,
+    
+    -- 数值范围 (对于NUMBER和RANGE类型)
+    min_value DECIMAL(10,2),
+    max_value DECIMAL(10,2),
+    default_value VARCHAR(255),
+    unit VARCHAR(20),
+    
+    -- 枚举选项 (对于ENUM类型，JSON数组)
+    enum_options JSON,
+    
+    -- 是否可控制
+    is_controllable BOOLEAN DEFAULT TRUE,
+    -- 是否只读
+    is_readonly BOOLEAN DEFAULT FALSE,
+    -- 是否可见
+    is_visible BOOLEAN DEFAULT TRUE,
+    
+    -- 控制组件类型
+    control_component VARCHAR(50),
+    
+    -- 排序
+    sort_order INT DEFAULT 0,
+    
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    
+    UNIQUE KEY uk_device_property (device_type, property_name),
+    INDEX idx_device_type (device_type),
+    INDEX idx_property_name (property_name),
+    INDEX idx_property_type (property_type),
+    INDEX idx_is_controllable (is_controllable),
+    
+    FOREIGN KEY (device_type) REFERENCES device_type_definitions(device_type) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='设备属性定义表';
+
+-- ============================================
+-- 15. 响应模板表 (新增)
+-- ============================================
+CREATE TABLE IF NOT EXISTS response_templates (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    template_code VARCHAR(100) NOT NULL UNIQUE,
+    template_name VARCHAR(100) NOT NULL,
+    
+    -- 适用设备类型 (null表示通用)
+    device_type VARCHAR(50),
+    -- 适用操作类型
+    action_type VARCHAR(50),
+    -- 适用场景
+    scenario VARCHAR(100),
+    
+    -- 响应内容模板
+    response_template TEXT NOT NULL,
+    -- 响应类型
+    response_type ENUM('SUCCESS', 'ERROR', 'INFO', 'WARNING') DEFAULT 'SUCCESS',
+    
+    -- 优先级 (数字越大优先级越高)
+    priority INT DEFAULT 0,
+    -- 是否启用
+    is_active BOOLEAN DEFAULT TRUE,
+    
+    -- 使用次数统计
+    usage_count INT DEFAULT 0,
+    
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    
+    INDEX idx_template_code (template_code),
+    INDEX idx_device_type (device_type),
+    INDEX idx_action_type (action_type),
+    INDEX idx_scenario (scenario),
+    INDEX idx_response_type (response_type),
+    INDEX idx_priority (priority),
+    INDEX idx_is_active (is_active),
+    
+    FOREIGN KEY (device_type) REFERENCES device_type_definitions(device_type) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='响应模板表';
+
+-- ============================================
+-- 16. 语音指令模式表 (新增)
+-- ============================================
+CREATE TABLE IF NOT EXISTS voice_command_patterns (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    pattern_code VARCHAR(100) NOT NULL UNIQUE,
+    
+    -- 匹配模式 (正则表达式或关键词)
+    pattern TEXT NOT NULL,
+    pattern_type ENUM('REGEX', 'KEYWORD', 'SIMILARITY') DEFAULT 'KEYWORD',
+    
+    -- 适用设备类型
+    device_type VARCHAR(50),
+    -- 识别出的意图
+    intent VARCHAR(50) NOT NULL,
+    -- 识别出的操作
+    action VARCHAR(50),
+    -- 默认参数
+    default_parameters JSON,
+    
+    -- 匹配优先级
+    priority INT DEFAULT 0,
+    -- 匹配阈值 (对于相似度匹配)
+    similarity_threshold DECIMAL(3,2) DEFAULT 0.80,
+    
+    -- 是否启用
+    is_active BOOLEAN DEFAULT TRUE,
+    -- 使用次数
+    usage_count INT DEFAULT 0,
+    -- 成功次数
+    success_count INT DEFAULT 0,
+    
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    
+    INDEX idx_pattern_code (pattern_code),
+    INDEX idx_device_type (device_type),
+    INDEX idx_intent (intent),
+    INDEX idx_action (action),
+    INDEX idx_pattern_type (pattern_type),
+    INDEX idx_priority (priority),
+    INDEX idx_is_active (is_active),
+    
+    FOREIGN KEY (device_type) REFERENCES device_type_definitions(device_type) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='语音指令模式表';
+
+-- ============================================
+-- 17. 对话历史详细表 (增强版)
+-- ============================================
+CREATE TABLE IF NOT EXISTS conversation_history (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    session_id VARCHAR(100) NOT NULL,
+    
+    -- 消息序列号
+    sequence_number INT NOT NULL,
+    
+    -- 消息角色
+    role ENUM('user', 'assistant', 'system') NOT NULL,
+    
+    -- 原始消息内容
+    original_content TEXT,
+    -- 处理后内容 (如语音识别结果)
+    processed_content TEXT,
+    
+    -- 消息类型
+    message_type ENUM('TEXT', 'VOICE', 'COMMAND', 'RESPONSE', 'ERROR', 'CLARIFICATION') DEFAULT 'TEXT',
+    
+    -- 关联指令
+    command_id BIGINT,
+    
+    -- AI处理信息
+    ai_model VARCHAR(50),
+    ai_confidence DECIMAL(3,2),
+    ai_intent VARCHAR(50),
+    ai_response_json JSON,
+    
+    -- 上下文信息
+    context_json JSON,
+    
+    -- 响应时间 (毫秒)
+    response_time_ms INT,
+    
+    -- 是否成功处理
+    is_successful BOOLEAN DEFAULT TRUE,
+    error_message TEXT,
+    
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    
+    INDEX idx_session_id (session_id),
+    INDEX idx_sequence (session_id, sequence_number),
+    INDEX idx_role (role),
+    INDEX idx_message_type (message_type),
+    INDEX idx_command_id (command_id),
+    INDEX idx_created_at (created_at),
+    INDEX idx_is_successful (is_successful),
+    
+    FOREIGN KEY (session_id) REFERENCES conversation_sessions(session_id) ON DELETE CASCADE,
+    FOREIGN KEY (command_id) REFERENCES command_records(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='对话历史详细表';
+
+-- ============================================
 -- 插入默认数据
 -- ============================================
 
@@ -415,6 +629,111 @@ INSERT INTO system_configs (config_key, config_value, config_type, description) 
 ('ai.temperature', '0.7', 'NUMBER', 'AI温度参数'),
 ('statistics.enabled', 'true', 'BOOLEAN', '是否启用统计')
 ON DUPLICATE KEY UPDATE config_value=config_value;
+
+-- ============================================
+-- 插入设备类型定义
+-- ============================================
+INSERT INTO device_type_definitions (device_type, device_name, category, description, icon, property_definitions, default_properties) VALUES
+('air_conditioner', '智能空调', 'ENVIRONMENT', '空调设备，支持温度调节、模式切换等功能', 'AirConditioner', 
+ '[{"name":"temp","label":"温度","type":"range","min":16,"max":32,"unit":"°C"},{"name":"mode","label":"模式","type":"enum","options":["cool","heat","auto","fan","dry","sleep"]},{"name":"speed","label":"风速","type":"enum","options":["low","medium","high"]}]',
+ '{"temp":26,"mode":"auto","speed":"medium"}'),
+('ceiling_light', '智能顶灯', 'LIGHTING', '天花板照明设备，支持亮度调节', 'Light',
+ '[{"name":"brightness","label":"亮度","type":"range","min":0,"max":100,"unit":"%"},{"name":"color","label":"颜色","type":"enum","options":["white","warm","cool"]}]',
+ '{"brightness":80,"color":"white"}'),
+('curtain', '智能窗帘', 'LIGHTING', '电动窗帘，支持开合度调节', 'Curtain',
+ '[{"name":"openPercent","label":"开合度","type":"range","min":0,"max":100,"unit":"%"}]',
+ '{"openPercent":0}'),
+('smart_tv', '智能电视', 'ENTERTAINMENT', '电视设备，支持频道切换、音量调节', 'TV',
+ '[{"name":"volume","label":"音量","type":"range","min":0,"max":100},{"name":"channel","label":"频道","type":"number"},{"name":"input","label":"输入源","type":"enum","options":["HDMI1","HDMI2","AV"]}]',
+ '{"volume":60,"channel":1,"input":"HDMI1"}'),
+('smart_speaker', '智能音箱', 'ENTERTAINMENT', '音响设备，支持音量调节、播放控制', 'Speaker',
+ '[{"name":"volume","label":"音量","type":"range","min":0,"max":100},{"name":"playing","label":"播放状态","type":"boolean"}]',
+ '{"volume":60,"playing":false}'),
+('air_purifier', '空气净化器', 'ENVIRONMENT', '空气净化设备，支持风速调节', 'AirPurifier',
+ '[{"name":"speed","label":"风速","type":"enum","options":["low","medium","high"]},{"name":"mode","label":"模式","type":"enum","options":["auto","sleep"]}]',
+ '{"speed":"medium","mode":"auto"}'),
+('humidifier', '加湿器', 'ENVIRONMENT', '加湿设备，支持湿度调节', 'Humidifier',
+ '[{"name":"humidity","label":"湿度","type":"range","min":30,"max":80,"unit":"%"},{"name":"speed","label":"风速","type":"enum","options":["low","medium","high"]}]',
+ '{"humidity":60,"speed":"medium"}'),
+('smart_lock', '智能门锁', 'SECURITY', '智能门锁设备', 'Lock',
+ '[{"name":"status","label":"状态","type":"enum","options":["locked","unlocked"],"readonly":true},{"name":"battery","label":"电量","type":"range","min":0,"max":100,"unit":"%","readonly":true}]',
+ '{"status":"locked","battery":100}'),
+('camera', '智能摄像头', 'SECURITY', '监控摄像头设备', 'Camera',
+ '[{"name":"status","label":"状态","type":"enum","options":["recording","idle"]},{"name":"resolution","label":"分辨率","type":"enum","options":["1080p","4k"]}]',
+ '{"status":"idle","resolution":"1080p"}')
+ON DUPLICATE KEY UPDATE device_name=device_name;
+
+-- ============================================
+-- 插入响应模板
+-- ============================================
+INSERT INTO response_templates (template_code, template_name, device_type, action_type, scenario, response_template, response_type, priority) VALUES
+-- 空调响应模板
+('AC_TURN_ON_1', '空调开启响应1', 'air_conditioner', 'turn_on', NULL, '空调已开启，正在为您调节室温', 'SUCCESS', 1),
+('AC_TURN_ON_2', '空调开启响应2', 'air_conditioner', 'turn_on', NULL, '空调启动了，稍等一下就会凉快起来', 'SUCCESS', 1),
+('AC_TURN_ON_3', '空调开启响应3', 'air_conditioner', 'turn_on', NULL, '好的，空调已打开，正在制冷中', 'SUCCESS', 1),
+('AC_TURN_OFF_1', '空调关闭响应1', 'air_conditioner', 'turn_off', NULL, '空调已关闭，节约能源从我做起', 'SUCCESS', 1),
+('AC_TURN_OFF_2', '空调关闭响应2', 'air_conditioner', 'turn_off', NULL, '空调关掉了，需要时再叫我', 'SUCCESS', 1),
+('AC_SET_TEMP_1', '空调调温响应1', 'air_conditioner', 'set_property', 'temperature', '温度已调节，马上就能感受到变化', 'SUCCESS', 1),
+('AC_SET_TEMP_2', '空调调温响应2', 'air_conditioner', 'set_property', 'temperature', '空调温度设置好了，正在为您调节', 'SUCCESS', 1),
+('AC_SET_TEMP_3', '空调调温响应3', 'air_conditioner', 'set_property', 'temperature', '温度调整完成，稍等一下就会舒适了', 'SUCCESS', 1),
+
+-- 灯光响应模板
+('LIGHT_TURN_ON_1', '灯光开启响应1', 'ceiling_light', 'turn_on', NULL, '灯已点亮，希望光线让您满意', 'SUCCESS', 1),
+('LIGHT_TURN_ON_2', '灯光开启响应2', 'ceiling_light', 'turn_on', NULL, '灯光已开启，房间亮起来了', 'SUCCESS', 1),
+('LIGHT_TURN_OFF_1', '灯光关闭响应1', 'ceiling_light', 'turn_off', NULL, '灯已熄灭，祝您休息愉快', 'SUCCESS', 1),
+('LIGHT_TURN_OFF_2', '灯光关闭响应2', 'ceiling_light', 'turn_off', NULL, '灯光已关闭', 'SUCCESS', 1),
+('LIGHT_SET_BRIGHTNESS_1', '灯光亮度调节1', 'ceiling_light', 'set_property', 'brightness', '亮度已调节，希望这个光线让您满意', 'SUCCESS', 1),
+('LIGHT_SET_BRIGHTNESS_2', '灯光亮度调节2', 'ceiling_light', 'set_property', 'brightness', '灯光亮度调整好了', 'SUCCESS', 1),
+
+-- 窗帘响应模板
+('CURTAIN_OPEN_1', '窗帘开启响应1', 'curtain', 'turn_on', NULL, '窗帘已拉开，阳光照进来了', 'SUCCESS', 1),
+('CURTAIN_OPEN_2', '窗帘开启响应2', 'curtain', 'turn_on', NULL, '窗帘打开了，享受美好景色吧', 'SUCCESS', 1),
+('CURTAIN_CLOSE_1', '窗帘关闭响应1', 'curtain', 'turn_off', NULL, '窗帘已拉上，保护您的隐私', 'SUCCESS', 1),
+('CURTAIN_CLOSE_2', '窗帘关闭响应2', 'curtain', 'turn_off', NULL, '窗帘关闭了，营造私密空间', 'SUCCESS', 1),
+('CURTAIN_SET_1', '窗帘开合度调节1', 'curtain', 'set_property', 'openPercent', '窗帘位置已调整', 'SUCCESS', 1),
+('CURTAIN_SET_2', '窗帘开合度调节2', 'curtain', 'set_property', 'openPercent', '窗帘开合度已调节好', 'SUCCESS', 1),
+
+-- 通用响应模板
+('GENERIC_TURN_ON', '通用开启响应', NULL, 'turn_on', NULL, '{device}已开启，希望您使用愉快', 'SUCCESS', 0),
+('GENERIC_TURN_OFF', '通用关闭响应', NULL, 'turn_off', NULL, '{device}已关闭', 'SUCCESS', 0),
+('GENERIC_SET_PROPERTY', '通用属性调节', NULL, 'set_property', NULL, '{device}已按您的要求调整', 'SUCCESS', 0),
+('ERROR_UNKNOWN_COMMAND', '未知指令错误', NULL, NULL, 'error', '抱歉，我没有理解您的指令，请再说一次', 'ERROR', 0),
+('ERROR_DEVICE_OFFLINE', '设备离线错误', NULL, NULL, 'offline', '设备当前离线，请检查设备连接', 'ERROR', 0)
+ON DUPLICATE KEY UPDATE response_template=response_template;
+
+-- ============================================
+-- 插入语音指令模式
+-- ============================================
+INSERT INTO voice_command_patterns (pattern_code, pattern, pattern_type, device_type, intent, action, default_parameters, priority) VALUES
+-- 空调温度调节模式
+('AC_TEMP_SET', '(调到|设为|设置|改成|变成|调到|设定)(\\d+)(度|°)', 'REGEX', 'air_conditioner', 'device_control', 'set_property', '{"property":"temp"}', 10),
+('AC_TEMP_UP', '(再热|再暖|调高|温度高|热一点|暖一点)', 'REGEX', 'air_conditioner', 'device_control', 'set_property', '{"property":"temp","adjust":2}', 9),
+('AC_TEMP_DOWN', '(再冷|再凉|调低|温度低|冷一点|凉一点)', 'REGEX', 'air_conditioner', 'device_control', 'set_property', '{"property":"temp","adjust":-2}', 9),
+('AC_HOT_FEELING', '(好热|太热了|有点热|热死了|热啊|今天好热)', 'REGEX', 'air_conditioner', 'device_control', 'set_property', '{"property":"temp","value":24}', 8),
+('AC_COLD_FEELING', '(好冷|太冷了|有点冷|冷死了|冷啊|今天好冷)', 'REGEX', 'air_conditioner', 'device_control', 'set_property', '{"property":"temp","value":28}', 8),
+
+-- 灯光亮度调节模式
+('LIGHT_BRIGHTNESS_SET', '(亮度|调到|设为|设置)(\\d+)', 'REGEX', 'ceiling_light', 'device_control', 'set_property', '{"property":"brightness"}', 10),
+('LIGHT_BRIGHT_UP', '(再亮|调亮|亮一点)', 'REGEX', 'ceiling_light', 'device_control', 'set_property', '{"property":"brightness","adjust":20}', 9),
+('LIGHT_BRIGHT_DOWN', '(再暗|调暗|暗一点)', 'REGEX', 'ceiling_light', 'device_control', 'set_property', '{"property":"brightness","adjust":-20}', 9),
+('LIGHT_DARK_FEELING', '(太暗|有点黑|看不清|太黑了)', 'REGEX', 'ceiling_light', 'device_control', 'set_property', '{"property":"brightness","value":80}', 8),
+('LIGHT_BRIGHT_FEELING', '(太亮|有点刺眼|光线太强)', 'REGEX', 'ceiling_light', 'device_control', 'set_property', '{"property":"brightness","value":40}', 8),
+
+-- 窗帘控制模式
+('CURTAIN_OPEN', '(打开窗帘|拉开窗帘|开窗帘)', 'REGEX', 'curtain', 'device_control', 'set_property', '{"property":"openPercent","value":100}', 10),
+('CURTAIN_CLOSE', '(关闭窗帘|拉上窗帘|关窗帘)', 'REGEX', 'curtain', 'device_control', 'set_property', '{"property":"openPercent","value":0}', 10),
+('CURTAIN_HALF', '(窗帘半开|窗帘半闭|开一半)', 'REGEX', 'curtain', 'device_control', 'set_property', '{"property":"openPercent","value":50}', 9),
+('CURTAIN_MORE_OPEN', '(再开一点|开大一点)', 'REGEX', 'curtain', 'device_control', 'set_property', '{"property":"openPercent","adjust":20}', 8),
+('CURTAIN_MORE_CLOSE', '(再关一点|关小一点)', 'REGEX', 'curtain', 'device_control', 'set_property', '{"property":"openPercent","adjust":-20}', 8),
+
+-- 开关控制模式
+('DEVICE_TURN_ON', '(打开|开|启动|开启)', 'KEYWORD', NULL, 'device_control', 'turn_on', '{}', 5),
+('DEVICE_TURN_OFF', '(关闭|关|停止|关掉)', 'KEYWORD', NULL, 'device_control', 'turn_off', '{}', 5),
+
+-- 语音识别容错模式
+('AC_TEMP_VOICE_ERROR1', '(找到|收到|倒到|早到)(\\d+)(度|°)', 'REGEX', 'air_conditioner', 'device_control', 'set_property', '{"property":"temp"}', 10),
+('AC_TEMP_VOICE_ERROR2', '(\\d+)(度|°)', 'REGEX', 'air_conditioner', 'device_control', 'set_property', '{"property":"temp"}', 7)
+ON DUPLICATE KEY UPDATE pattern=pattern;
 
 -- ============================================
 -- 创建视图

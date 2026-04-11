@@ -414,6 +414,27 @@ public class MqttClientManager {
             device.setRunning(false);
             device.setCreatedAt(java.time.LocalDateTime.now());
             
+            // 处理位置信息
+            Object positionObj = request.get("position");
+            if (positionObj instanceof Map) {
+                try {
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> positionMap = (Map<String, Object>) positionObj;
+                    Object xObj = positionMap.get("x");
+                    Object yObj = positionMap.get("y");
+                    if (xObj != null && yObj != null) {
+                        com.smarthome.model.entity.Device.Position position = 
+                            new com.smarthome.model.entity.Device.Position();
+                        position.setX(((Number) xObj).intValue());
+                        position.setY(((Number) yObj).intValue());
+                        device.setPosition(position);
+                        log.info("📍 设置设备位置: {} (x={}, y={})", deviceId, position.getX(), position.getY());
+                    }
+                } catch (Exception e) {
+                    log.warn("解析位置信息失败: {}", e.getMessage());
+                }
+            }
+            
             // 保存设备到数据库
             try {
                 com.smarthome.model.entity.Device savedDevice = deviceService.createDevice(device);
@@ -440,6 +461,17 @@ public class MqttClientManager {
                 // 发布设备状态
                 Map<String, Object> status = simulator.getStatus();
                 status.put("name", deviceName);
+                
+                // 添加位置信息到状态消息
+                if (device.getPosition() != null) {
+                    Map<String, Object> positionMap = new HashMap<>();
+                    positionMap.put("x", device.getPosition().getX());
+                    positionMap.put("y", device.getPosition().getY());
+                    status.put("position", positionMap);
+                    log.info("📍 发布设备状态包含位置: {} (x={}, y={})", 
+                        deviceId, device.getPosition().getX(), device.getPosition().getY());
+                }
+                
                 String statusTopic = "smart/home/status/" + deviceId;
                 String statusPayload = gson.toJson(status);
                 publish(statusTopic, statusPayload);

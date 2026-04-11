@@ -47,17 +47,27 @@ mqtt:
 ollama:
   url: http://localhost:11434/api/chat
 
+# DeepSeek 云端API配置（已切换到本地Ollama）
+# deepseek:
+#   api:
+#     key: sk-50fe877c96a34f50bbe06c9d3ed4ee72
+#     url: https://api.deepseek.com/chat/completions
+#     model: deepseek-chat
+#     max-tokens: 2000
+#     temperature: 0.7
+
+# Ollama 本地模型配置
 deepseek:
   api:
-    key: sk-50fe877c96a34f50bbe06c9d3ed4ee72
-    url: https://api.deepseek.com/chat/completions
-    model: deepseek-chat
+    key: ollama-local
+    url: http://localhost:11434/api/chat
+    model: deepseek-r1:1.5b
     max-tokens: 2000
     temperature: 0.7
 
 conversation:
-  max-history: 10
-  context-ttl: 3600
+  max-history: 20
+  context-ttl: 7200
 
 jwt:
   secret: smarthomeSecretKey2024ForJwtTokenGenerationAndValidation

@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import mqtt, { MqttClient } from 'mqtt'
 import { useDeviceStore } from './device'
+import type { Device } from '@/types/device'
 
 export const useMqttStore = defineStore('mqtt', () => {
   const client = ref<MqttClient | null>(null)
@@ -22,6 +23,8 @@ export const useMqttStore = defineStore('mqtt', () => {
       subscribe('smart/home/status/#')
       // 订阅控制主题以接收控制平台的命令
       subscribe('smart/home/control/#')
+      // 订阅设备创建主题以接收控制平台创建设备的消息（包含位置信息）
+      subscribe('smart/home/device/create')
     })
 
     client.value.on('disconnect', () => {
@@ -128,9 +131,9 @@ export const useMqttStore = defineStore('mqtt', () => {
             // 根据命令类型更新设备状态
             const updates: any = {}
 
-            if (cmd === 'toggle' || cmd === 'on' || cmd === 'off') {
-              updates.status = cmd === 'off' ? 'off' : 'on'
-              updates.isRunning = cmd !== 'off'
+            if (cmd === 'toggle' || cmd === 'on' || cmd === 'off' || cmd === 'turn_on' || cmd === 'turn_off') {
+              updates.status = (cmd === 'off' || cmd === 'turn_off') ? 'off' : 'on'
+              updates.isRunning = !(cmd === 'off' || cmd === 'turn_off')
             } else if (cmd === 'set_property' && params) {
               // 更新设备属性
               updates.properties = { ...device.properties, ...params }
@@ -147,6 +150,48 @@ export const useMqttStore = defineStore('mqtt', () => {
           }
         } catch (error) {
           console.error('处理控制命令失败:', error)
+        }
+      } else if (topic === 'smart/home/device/create') {
+        // 处理控制平台发送的设备创建消息
+        try {
+          const createData = JSON.parse(message.toString())
+          console.log('🏗️ Received device create message:', createData)
+
+          const deviceStore = useDeviceStore()
+          const deviceId = createData.deviceId
+          const deviceType = createData.deviceType
+          const deviceName = createData.deviceName
+          const position = createData.position
+
+          // 检查设备是否已存在
+          const existingDevice = deviceStore.getDevice(deviceId)
+          if (existingDevice) {
+            console.log('Device already exists:', deviceId)
+            // 如果提供了位置信息，更新位置
+            if (position && position.x !== undefined && position.y !== undefined) {
+              deviceStore.updateDevice(deviceId, { position })
+              console.log('Updated device position:', deviceId, position)
+            }
+            return
+          }
+
+          // 创建新设备 - 不设置默认位置，让addDevice自动计算
+          const newDevice: Device = {
+            id: deviceId,
+            name: deviceName || '未知设备',
+            type: deviceType as Device['type'],
+            status: 'off',
+            isRunning: false,
+            position: position,
+            properties: {},
+            createdAt: new Date().toISOString(),
+            userId: 1
+          }
+
+          deviceStore.addDevice(newDevice)
+          console.log('✅ Device created from MQTT:', deviceId, 'position:', newDevice.position)
+        } catch (error) {
+          console.error('处理设备创建消息失败:', error)
         }
       }
     })

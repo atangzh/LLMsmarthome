@@ -86,10 +86,14 @@ public class MqttService {
     }
 
     public void publishDeviceCreate(String deviceId, String deviceType, String deviceName) {
-        publishDeviceCreate(deviceId, deviceType, deviceName, false);
+        publishDeviceCreate(deviceId, deviceType, deviceName, false, null);
     }
 
     public void publishDeviceCreate(String deviceId, String deviceType, String deviceName, boolean autoStart) {
+        publishDeviceCreate(deviceId, deviceType, deviceName, autoStart, null);
+    }
+
+    public void publishDeviceCreate(String deviceId, String deviceType, String deviceName, boolean autoStart, JsonObject position) {
         JsonObject payload = new JsonObject();
         // 注意：家电平台期望的格式不包含cmd字段
         payload.addProperty("deviceId", deviceId);
@@ -97,11 +101,17 @@ public class MqttService {
         payload.addProperty("deviceName", deviceName);
         payload.addProperty("autoStart", autoStart);
         
+        // 添加位置信息（如果提供）
+        if (position != null) {
+            payload.add("position", position);
+        }
+        
         Message<String> message = MessageBuilder.withPayload(gson.toJson(payload))
                 .setHeader("mqtt_topic", "smart/home/device/create")
                 .build();
         
         mqttOutputChannel.send(message);
-        log.info("发送设备创建MQTT消息: deviceId={}, deviceType={}, deviceName={}, autoStart={}", deviceId, deviceType, deviceName, autoStart);
+        log.info("发送设备创建MQTT消息: deviceId={}, deviceType={}, deviceName={}, autoStart={}, position={}", 
+                deviceId, deviceType, deviceName, autoStart, position);
     }
 }
