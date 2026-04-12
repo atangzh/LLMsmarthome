@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>智能家电仿真平台</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: Arial, sans-serif;
+        }
+        body {
+            background: #f5f7fa;
+            padding: 30px;
+        }
+        .container {
+            max-width: 500px;
+            margin: 0 auto;
+        }
+        .title {
+            text-align: center;
+            margin-bottom: 30px;
+            color: #333;
+        }
+        .device-card {
+            background: white;
+            border-radius: 16px;
+            padding: 25px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+        }
+        .device-name {
+            font-size: 20px;
+            font-weight: bold;
+            margin-bottom: 10px;
+            display: flex;
+            justify-content: space-between;
+        }
+        .status {
+            padding: 4px 10px;
+            border-radius: 12px;
+            font-size: 14px;
+            color: white;
+        }
+        .on { background: #00b42a; }
+        .off { background: #999; }
+        .temp {
+            font-size: 48px;
+            text-align: center;
+            margin: 20px 0;
+            color: #1677ff;
+        }
+        .mode {
+            text-align: center;
+            font-size: 16px;
+            color: #666;
+            margin-bottom: 20px;
+        }
+        .btn-group {
+            display: flex;
+            gap: 10px;
+            justify-content: center;
+            margin-bottom: 15px;
+        }
+        button {
+            padding: 12px 20px;
+            border: none;
+            border-radius: 8px;
+            font-size: 16px;
+            cursor: pointer;
+            background: #1677ff;
+            color: white;
+        }
+        .toggle {
+            background: #ff4d4f;
+            width: 100%;
+            margin-top: 10px;
+        }
+        .connect-status {
+            text-align: center;
+            margin-bottom: 20px;
+            color: #666;
+        }
+    </style>
+</head>
+<body>
+<div class="container">
+    <h1 class="title">智能家电仿真平台</h1>
+    <div class="connect-status" id="connectStatus">正在连接 MQTT...</div>
+
+    <div class="device-card">
+        <div class="device-name">
+            客厅空调
+            <span id="status" class="status off">关闭</span>
+        </div>
+        <div class="temp" id="temp">25℃</div>
+        <div class="mode" id="mode">模式：制冷</div>
+
+        <div class="btn-group">
+            <button onclick="setTemp(-1)">-</button>
+            <button onclick="setTemp(1)">+</button>
+        </div>
+
+        <button class="toggle" onclick="togglePower()">开关空调</button>
+    </div>
+</div>
+
+<!-- MQTT 库 -->
+<script src="https://cdn.jsdelivr.net/npm/mqtt@4.3.7/dist/mqtt.min.js"></script>
+<script>
+// ====================== 已帮你改好的IP ======================
+const BROKER_IP = "localhost"
+// ===========================================================
+
+const client = mqtt.connect(`ws://${BROKER_IP}:8083/mqtt`, {
+  username: 'lumora',
+  password: '123456'
+})
+const deviceId = "ac_001"
+const controlTopic = `smart/home/control/${deviceId}`
+const statusTopic = `smart/home/status/${deviceId}`
+
+let ac = {
+  status: "off",
+  temp: 25,
+  mode: "cool"
+}
+
+client.on('connect', function () {
+  document.getElementById('connectStatus').innerText = "✅ 已连接 MQTT 服务器"
+  client.subscribe(statusTopic)
+})
+
+client.on('message', function (topic, message) {
+  const data = JSON.parse(message.toString())
+  ac.status = data.status
+  ac.temp = data.temp
+  ac.mode = data.mode
+  updateUI()
+})
+
+function updateUI() {
+  document.getElementById('temp').innerText = ac.temp + "℃"
+  document.getElementById('mode').innerText = "模式：" + {
+    cool: "制冷",
+    heat: "制热",
+    fan: "送风"
+  }[ac.mode]
+  const statusEl = document.getElementById('status')
+  statusEl.innerText = ac.status === "on" ? "开启" : "关闭"
+  statusEl.className = "status " + ac.status
+}
+
+function togglePower() {
+  client.publish(controlTopic, JSON.stringify({ cmd: "toggle" }))
+}
+
+function setTemp(delta) {
+  client.publish(controlTopic, JSON.stringify({
+    cmd: "adjust_temp",
+    params: { delta }
+  }))
+}
+</script>
+</body>
+</html>

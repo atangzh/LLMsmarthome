@@ -1,0 +1,91 @@
+spring:
+  application:
+    name: control-platform
+  datasource:
+    url: jdbc:mysql://localhost:3306/smarthome?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    username: root
+    password: t.19924951978
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.MySQLDialect
+        format_sql: true
+  http:
+    encoding:
+      charset: UTF-8
+      enabled: true
+      force: true
+  redis:
+    host: localhost
+    port: 6379
+    timeout: 3000
+    jedis:
+      pool:
+        max-active: 8
+        max-wait: -1
+        max-idle: 8
+        min-idle: 0
+
+server:
+  port: 8085
+
+mqtt:
+  broker:
+    url: tcp://auto:1883
+    client-id: control-platform
+    username: admin
+    password: public
+
+ollama:
+  url: http://localhost:11434/api/chat
+
+deepseek:
+  api:
+    key: sk-50fe877c96a34f50bbe06c9d3ed4ee72
+    url: https://api.deepseek.com/chat/completions
+    model: deepseek-chat
+    max-tokens: 2000
+    temperature: 0.7
+
+baidu:
+  voice:
+    api-key: s9laFiNGuD213I8hA86Z0PtY
+    secret-key: xBNLtfpk1SuOMvHRGdYmCCScOVhzbJF9
+
+conversation:
+  max-history: 10
+  context-ttl: 3600
+
+jwt:
+  secret: smarthomeSecretKey2024ForJwtTokenGenerationAndValidation
+  expiration: 86400000
+
+logging:
+  level:
+    com.smarthome: INFO
+    org.springframework.web: INFO
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n"
+
+---
+spring:
+  config:
+    activate:
+      on-profile: mysql
+  datasource:
+    url: jdbc:mysql://localhost:3306/smarthome?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    username: root
+    password: t.19924951978
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.MySQLDialect
+        format_sql: true
